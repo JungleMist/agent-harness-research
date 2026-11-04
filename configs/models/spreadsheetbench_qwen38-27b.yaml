@@ -1,0 +1,17 @@
+# Source baseline's declared budgets, independently configurable for other models.
+# These do not probe or certify the actual endpoint context capacity.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/qwen3.8-27b
+  base_url: http://127.0.0.1:8000/v1
+  api_key: null
+  cost_tracking: ignore_errors
+  request_timeout: 300
+  retry:
+    retries: 20
+    min_wait: 10
+    max_wait: 120
+    
+  max_input_tokens: 32000
+  max_output_tokens: 4000

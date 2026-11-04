@@ -1,0 +1,243 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository.
+
+## What this repo is
+
+Research scaffold for studying agent-harness optimizations around a pinned baseline: **Harbor 0.22.0 + mini-SWE-agent 2.4.6**, Python 3.13.x, uv-managed. The current phase runs SpreadsheetBench-2 benchmark trials through Harbor Docker containers. This is research code, not a product.
+
+**Read before editing:** `README.md` (Chinese; chronological source of truth — the newest dated sections win), `CLAUDE.md`, and `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code.
+
+## Commands
+
+Run everything from the repo root with uv:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR="$PWD/.cache/uv"
+git submodule update --init --recursive    # never --remote; pinned to v2.4.6
+uv sync --locked
+uv lock --check && uv pip check
+
+uv run --locked pytest -q                     # Docker tests skipped by default
+RUN_DOCKER_TESTS=1 uv run --locked pytest -q  # incl. real Harbor → Docker → verifier trials
+uv run --locked pytest tests/integration/test_mini_swe.py   # single file
+
+uv run --locked python scripts/run_agent.py --smoke      # offline single-task smoke (host)
+uv run --locked python scripts/run_benchmark.py --smoke  # one Harbor Docker smoke trial
+```
+
+No linter or formatter is configured. If `uv.lock` is missing from the repo root, the `uv run --locked` commands above fail — see the Pinning section for what to do instead of regenerating it.
+
+SpreadsheetBench runs (details in `BENCHMARK_PROTOCOL.md`):
+
+```bash
+.venv/bin/python scripts/run_harbor_task.py \
+  --task datasets/mini-dataset/debugging-01-02 \
+  --output results/my-run --model PROVIDER/MODEL --steps 100 --wall-time 1700
+scripts/run_spreadsheetbench_full.sh --dataset datasets/spreadsheetbench-v2 --workers 8 --output results/full-run
+```
+
+## Layout
+
+- `src/agent_research/` — implemented modules:
+  - `agents/mini_swe/adapter.py` (thin adapter over the upstream `DefaultAgent` loop; smoke model, credential-safe transport with request timeout/retry), `agents/mini_swe/extensions.py` + `spreadsheet_tools.py` (opt-in SpreadsheetBench SWE baseline: agent/model subclasses, tool schemas/parser, environment wrapper), `benchmarks/harbor_agent.py` (shared Harbor agent for all harnesses) + `benchmarks/harbor_executor.py`, `agents/micro/` (micro harness), `agents/registry.py`, `tools/`, `common/config.py` (config composition), `benchmarks/harbor_dataset.py` (generic local Harbor dataset dispatch), `common/output.py` (default run directories), `common/trajectory.py` (per-task exports), `optimizations/context_management.py` (baseline context compaction), `prompts/` (prompt config validation/composition; `spreadsheetbench.py` injects task-visible paths), `resources/spreadsheetbench_swe/` (licensed `view_xlsx.py`, source provenance, MIT license).
+- `scripts/` — entry points: `run_agent.py`, `run_benchmark.py`, `run_harbor_task.py`, `run_spreadsheetbench_full.sh`, `export_trajectories.py`.
+- `configs/` — `agents/*.yaml` (agent/environment budgets; `mini_swe.yaml` local/smoke default, `mini_swe_harbor.yaml` Harbor task/batch default, `spreadsheetbench_swe.yaml` SWE baseline), `models/*.yaml` (model transport/request profiles; default `local_qwen38-27b.yaml`), `prompts/*.yaml` (Jinja prompt templates), `experiments/baseline.yaml` (smoke setup incl. pinned image ID).
+- `datasets/` — Harbor-format task directories (`mini-dataset` 4 tasks, `spreadsheetbench-v2` 297 tasks, `test_datasets`); each task has `task.toml` + `instruction.md`.
+- `docs/baselines/spreadsheetbench_swe.md` — SWE baseline usage, source provenance and validation boundaries.
+- `docker/spreadsheetbench-v2/` — Dockerfile + local wheels for building the SpreadsheetBench-2 task image; `docker/agent-runner.Dockerfile` is an empty placeholder.
+- `third_party/mini-swe-agent/` — pinned upstream submodule, installed editable; never modify it.
+- `results/` — run artifacts, git-ignored (except `.gitkeep`). There is no top-level `jobs/` directory; Harbor job outputs live under each run's `results/<run>/jobs/`.
+
+## Intentionally empty placeholders
+
+Many planned files are **deliberately empty** until their phase starts: everything under `agents/openhands/`, `optimizations/tool_feedback.py`, `optimizations/error_recovery.py`, `optimizations/trajectory_selection.py`, `benchmarks/metrics.py`, `scripts/compare_results.py`, `docker/agent-runner.Dockerfile`, `configs/agents/openhands.yaml`, `configs/benchmarks/{swe_bench,terminal_bench}.yaml`, `configs/experiments/{combined,context_optimized,recovery_optimized}.yaml`, and the tests `tests/unit/test_config.py`, `tests/unit/test_optimizations.py`, `tests/integration/test_openhands.py`. Do not fill them with stub or fake implementations unless asked.
+
+## Architecture rules
+
+- Two execution paths, both using the same unmodified upstream `DefaultAgent` loop:
+  - **Local**: `scripts/run_agent.py` → `MiniSweAdapter.run()` with upstream `LocalEnvironment`. This executes model-generated shell commands **on the host** — always pass an explicit `--workdir`. Real benchmarks should use the Harbor container path.
+  - **Harbor**: `scripts/run_benchmark.py` / `run_harbor_task.py` → Harbor `Job` with the custom agent `agent_research.benchmarks.harbor_agent:ResearchMiniSweAgent`. The agent loop runs on the host in the project `.venv`, not in the container; each tool call is bridged into the task container by the neutral `HarborExecutor` (sync `execute()` forwarded to async `exec()` via `asyncio.run_coroutine_threadsafe`); mini wraps it as an upstream `LocalEnvironment` (`agents/mini_swe/environment.py`). The Harbor agent class follows the selected harness (`ResearchMiniSweAgent`/`ResearchMicroAgent`).
+- `agents/mini_swe/__init__.py` sets `MSWEA_GLOBAL_CONFIG_DIR`, `MSWEA_SILENT_STARTUP`, and `LITELLM_LOCAL_MODEL_COST_MAP` (the latter also in `common/llm.py`) **before** any `minisweagent`/`litellm` import so upstream's import-time config/cache writes stay in `.cache/`. Preserve that import order.
+- Submission protocol: the agent prints `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` as the first output line; it only counts when the command's return code is 0. The Harbor agent accepts exit statuses `Submitted`, `LimitsExceeded`, and `TimeExceeded` (all still go to the verifier); any other exit status raises.
+- When the selected agent config lists the `spreadsheetbench_swe` extension (legacy `harness.name: spreadsheetbench_swe` is read as mini_swe + that extension), `MiniSweAdapter.run()` switches to the opt-in baseline classes (`SpreadsheetAgent`/`SpreadsheetModel`/`SpreadsheetEnvironment`); plain profiles are unaffected. See "Harness modularization (2026-11-03)".
+- The Harbor adapter requires the task image to provide `/workspace`.
+
+## Benchmark protocol (SpreadsheetBench-2)
+
+- Exploration mode: no benchmark protocol locks, task/image drift checks, or `--benchmark-lock` option. Run the current tasks directly; do not reintroduce protocol freezing unless explicitly requested.
+- Each run saves `run_protocol.json` recording the model, agent config hash, budgets, smoke flags, and completion status. These records do not enforce fixed conditions; account for changed data, images, models and budgets when comparing experiments.
+- Workbook artifacts are collected from `/mnt/spreadsheet_output` into each trial's `artifacts/workbooks/`.
+- Batch runs (`run_spreadsheetbench_full.sh`) isolate per-task failures: a failing task is recorded to `status.json` and the batch continues; a final exit code of 1 means infra/dispatch errors, not early termination.
+- Smoke tests use scripted `SmokeModel` responses and artifacts are tagged `engineering_smoke` — they verify engineering, not model capability.
+
+## Model / LLM config
+
+- Model config lives in `configs/models/local_qwen38-27b.yaml` (default) or a selected `--model-config` profile (`model.name/base_url/api_key`). `--model` overrides the name; missing fields fall back to `AGENT_MODEL`, `OPENAI_BASE_URL`, `OPENAI_API_KEY` from `.env` (dotenv; already-set env vars win; values may be `${ENV_VAR}` refs). Never commit real keys or serialize them into trajectories/override configs.
+- `model.cost_tracking`: `auto` (default) relaxes to `ignore_errors` only for loopback/private-IP endpoints; public endpoints keep strict cost tracking. `cost=0` in results is a placeholder when prices are unknown, not evidence of free inference.
+- Request policy: `model.request_timeout` default 300s; `model.retry` default is 20 total attempts with random-exponential backoff 10–120s, retrying only timeouts, connection failures, rate limits, and server errors. SDK-level retries are disabled to avoid stacked retry layers; wall-clock budget still bounds everything.
+
+## Pinning and environment gotchas
+
+- Versions are pinned exactly in `pyproject.toml` / `uv.lock` (Python `>=3.13,<3.14`). Don't upgrade dependencies or move the submodule commit.
+- `uv.lock` must exist at the repo root for `uv run --locked`, `uv sync --locked`, and `uv lock --check`. The current lock was regenerated with `uv lock` on 2026-10-31 after the original was lost: top-level pins are unchanged, but transitive versions were re-resolved, so treat this lock as the reference baseline from now on. If it goes missing again, report that instead of silently regenerating.
+- Commits should include `.gitmodules`, the submodule gitlink, `.python-version`, and `uv.lock`.
+- The Docker smoke uses an immutable local image ID pinned in `configs/experiments/baseline.yaml` with `pull_policy: never` and `network_mode: none` (Harbor's `network_mode="no-network"` is rejected on this Docker path). On a new machine, load that image first or update the config and re-test.
+- Upstream LiteLLM has a known MCP-import issue (litellm#46045). Task images for the in-container `harbor run -a mini-swe-agent` path carry a `UV_CONSTRAINT` pin in their Dockerfile — see the README's 2026-10-29 section before changing those Dockerfiles.
+- Disk space on the server is tight (root partition was ~96% full); plan capacity before adding containers, images, or datasets.
+
+## Trajectory exports
+
+`src/agent_research/common/trajectory.py` is implemented. Run
+`.venv/bin/python scripts/export_trajectories.py --output results/RUN` or
+`.venv/bin/python -m agent_research.common.trajectory --output results/RUN`.
+Tasks are discovered only from that output directory, without dataset, Docker or model access.
+Exports go to `results/RUN/trajectories/<task>.json` with an `index.json`.
+Keep all attempts and named rewards; flag missing/corrupt trajectories instead of fabricating them.
+Prefer ATIF and fall back to native mini-SWE-agent traces; preserve the selected original JSON object.
+
+## Config composition (2026-10-31)
+
+- Independently select `--agent-config`, `--model-config`, `--prompt-config` in local, Harbor single-task, batch and Docker smoke CLIs.
+- Canonical `configs/agents/*.yaml` has agent execution options and environment; `configs/models/*.yaml` has only model; `configs/prompts/*.yaml` has only prompts.system_template/instance_template.
+- `common/config.py` composes profiles; `prompts/` validates and applies templates, while upstream DefaultAgent still renders them. Do not alter the pinned upstream checkout; the opt-in SpreadsheetBench baseline may subclass the documented query hook while retaining upstream run/step.
+- Defaults: local/smoke agent `mini_swe.yaml`; Harbor task/batch agent `mini_swe_harbor.yaml`; model `local_qwen38-27b.yaml`; prompt `mini_swe.yaml`. When the SWE baseline harness is selected and `--prompt-config` is omitted, `configs/prompts/spreadsheetbench_swe.yaml` is auto-selected.
+- Explicit budget flags and `--model` override selected profiles. YAML nonempty model values beat environment/.env, as before.
+- Old combined configs remain readable for historical/custom runs and generated Harbor snapshots; explicit separate model/prompt files replace the corresponding inline settings.
+- Run metadata records config source paths/hashes; hashes do not introduce runtime locking. Keep credentials out of snapshots/trajectories.
+- User requests authorize implementation beyond placeholders. Before future tasks, compare the request with these conventions and report substantive differences before editing; update stale documentation when changing the conventions.
+
+## SpreadsheetBench SWE baseline
+
+The user explicitly authorized implementing this optional baseline without changing the plain
+mini profile. Implemented files: `agents/mini_swe/extensions.py`, `agents/mini_swe/spreadsheet_tools.py`,
+`prompts/spreadsheetbench.py`, `optimizations/context_management.py`, and `resources/spreadsheetbench_swe/`
+(licensed viewer + provenance).
+Read `docs/baselines/spreadsheetbench_swe.md` and its source provenance before editing it.
+Select `configs/agents/spreadsheetbench_swe.yaml` with the matching prompts and a model declaring
+max_input_tokens/max_output_tokens. Preserve original messages; context processing is outbound-only.
+Count summary requests in budgets and Harbor/ATIF usage. Do not claim SWE-agent score parity from smoke tests.
+Keep licensed source attribution, the unmodified upstream submodule, independent configs and no run locks.
+
+## Run output naming
+
+All four run CLIs default to `results/<dataset>_<agent>_<model>_<YYYYMMDDHHmm>/`
+when --output is absent, using `common/output.py` and Asia/Shanghai time.
+Use the selected dataset directory basename (single Harbor task: its parent), selected agent
+config stem, and resolved model ID; sanitize path separators. Local free-text and synthetic
+smoke runs use documented synthetic dataset names and the actual smoke model ID.
+Do not overwrite a same-minute automatic directory or append an unrequested suffix.
+Explicit output semantics remain unchanged, including local --output FILE and batch child directories.
+Dry-run reports the prospective output without creating it. This is output protection, not a run lock.
+
+
+## Local Harbor datasets (2026-11-01)
+
+Only run_benchmark.py accepts --dataset DIR (local path, not registry identifiers),
+with --workers and --dry-run. It requires either --dataset or generated --smoke.
+run_harbor_task.py requires --task and has no dataset/worker/dry-run options.
+Shared benchmarks/harbor_dataset.py validates local tasks, resolves profiles,
+and dispatches the original single-task launcher in separate subprocesses, with --workers (default 1)
+and --dry-run. Keep per-task failure isolation and new-output-directory protection.
+Dataset summary.reward_metrics retains all named finite rewards and per-metric scored_tasks;
+completed means scored, not passed. Do not impose SpreadsheetBench binary thresholds on generic datasets.
+The shell SpreadsheetBench runner retains its specialized summary schema. Output paths and exports
+follow the existing conventions. The adapter still requires /workspace; SpreadsheetBench-specific
+harness prompts still require workbook paths. Do not add run locks or change pinned dependencies.
+
+
+## Global command policy and task metrics (2026-11-02)
+
+All implemented execution paths use common/execution.py: command timeouts become tool feedback;
+three consecutive command timeouts yield TimeExceeded and permit Harbor verification. Completed
+commands (including nonzero exits) reset the counter. The Harbor Docker RuntimeError timeout is
+recognized precisely; API timeouts, total budgets and infrastructure errors remain separate.
+SpreadsheetEnvironment shares the policy; its legacy max-consecutive-timeout config only accepts 3.
+Do not reintroduce profile/model/provider-specific timeout handling or change the upstream loop.
+common/task_metrics.py supplies per-task and aggregate summary.json metrics across Python and shell
+launchers. Include summary requests in tokens/model_calls, distinguish rounds from model_calls,
+count actual attempted tools (excluding setup), preserve all attempts and failure traces. Missing
+values remain null with coverage/completeness flags; cache is a subset of input, not added twice.
+Preserve the user's no-heartbeat/raw-per-task/timestamped-root logging behavior.
+
+
+## Benchmark effective config snapshot (2026-11-02)
+
+Python run_benchmark.py --dataset resolves config once at initialization via common/config_snapshot.py.
+Every child consumes output/config_snapshot/effective.yaml (complete inline agent/model/prompts/harness,
+resolved budgets, model transport and cost policy), never project config profiles. Model.resolved marks
+explicit resolved values, including null, so they cannot fall back to changed .env settings. Batch child
+environments are copied at initialization; AGENT_RESEARCH_BATCH_SNAPSHOT skips subsequent dotenv loads.
+Credentials use batch-specific environment references and are never serialized as plaintext model keys.
+Do not add fingerprint locks, hash checks, drift rejection or read-only config enforcement. Existing
+source hashes remain provenance only. Dry-run writes nothing. The shell launcher is unchanged.
+
+
+## Bash-only SWE control (2026-11-02)
+
+configs/agents/mini_swe.yaml now selects spreadsheetbench_swe with harness.tools: bash_only,
+matching the full SWE profile's execution/context budgets. This is an explicit user-authorized
+change from the old plain mini profile. APIs, parsers, token counting and helper installation
+must honor that switch. Full SWE defaults still provide bash/view_xlsx/submit. mini_swe prompt
+removes unavailable-tool introductions/examples and submits via the bash completion marker;
+non-SWE profiles use mini_swe_plain.yaml. Both real SWE variants require declared model token
+limits and workbook task context. Generic non-workbook smoke remains an engineering loop check,
+not evidence of the SWE ablation. Preserve independent models/prompts and upstream code.
+
+
+## Harness modularization (2026-11-03)
+
+Design: docs/architecture/harness_modularization.md (§7 records the implemented decisions).
+Contract agents/base.py is stdlib-only: ExitStatus, StopDecision, capability vocabulary,
+HarnessManifest, Executor/Ledger/HarnessAdapter protocols. agents/registry.py maps harness and
+extension names to lazy import strings; launchers, benchmarks/ and the shell runner use
+registry.load_adapter, never a concrete adapter. One agent YAML = `harness: {name}` plus an ordered
+`extensions` list (outermost first); compose_config checks capabilities at config time
+(common/composition.py) and errors list the missing capabilities. Legacy `harness.name:
+spreadsheetbench_swe` (including effective snapshots) reads as mini_swe + that extension.
+Neutral pool: common/llm.py (profile resolution, RequestPolicy retries, ChatTransport),
+common/execution.py (raises StopDecision on the third consecutive timeout), tools/ (function-call
+parsing, SpreadsheetBench tools/observations/helper install), optimizations/context_management.py
+(ContextPipeline), optimizations/spreadsheetbench.py (extension manifest/options). These never
+import minisweagent or a harness package (enforced by tests/unit/test_composition.py).
+mini_swe: may override every DefaultAgent hook except run() (user-authorized); its only
+neutral → upstream translation is agents/mini_swe/environment.py (StopDecision → upstream
+exceptions, executors → LocalEnvironment with _check_finished) plus FormatError in
+spreadsheet_tools.py. It does not provide `loop.control`. micro (agents/micro/): own
+query → parse → execute → check → observe loop (keep it a few hundred lines; features become
+sockets), provides all capabilities, and binds the same pool modules. Both write a native chat
+trajectory, ATIF trajectory.json and agent/metrics.json through the shared
+benchmarks/harbor_agent.py (ResearchMiniSweAgent / ResearchMicroAgent). Metrics read
+metrics.json first, then any agent/*.trajectory.json, then ATIF, then result context.
+tests/unit/test_module_parity.py asserts mini/micro parity of messages, metrics, context requests,
+summary usage, timeout policy and budget exits; keep it passing when changing either harness.
+Environment profiles, dataset traits and compare_results remain future work (P3).
+
+
+
+## Native SpreadsheetBench-v2 data preparation (2026-11-04)
+
+The converter is implemented in `benchmarks/adapters/spreadsheetbench_v2/`, not the harness registry.
+It uses only stdlib, with immutable source snapshots, templates, wheels, license and migration provenance
+in `resources/spreadsheetbench_v2/`. Keep the original snapshots unchanged; hashes are provenance only.
+`scripts/prepare_spreadsheetbench.py` requires explicit --dataset-root and --output-dir; supports
+--task-ids, --limit, --overwrite and --docker-image. Conversion never builds images or invokes models.
+`scripts/build_spreadsheetbench_image.py --tasks-dir DIR` builds the generated shared context once.
+The existing docker/spreadsheetbench-v2 copy is historical; generated contexts use packaged resources.
+Use existing benchmark entry points for execution, pinned Harbor 0.22.0; no P3 environment axis is added.
+Default tests use tiny fixtures; opt-in generated-task Docker tests also require SSB_V2_DATASET.
+See docs/data_preparation/spreadsheetbench_v2.md for commands, scoring and validation boundaries.
+This migration preserves the existing datasets, configs, dependencies, upstream submodule and old results.
+
+
+## Model output cap enforcement (2026-11-04)
+
+`model.max_output_tokens` is now sent as `max_tokens` on every main-call request for all
+providers (previously only `anthropic/` models received it, mirroring the SWE-agent source;
+OpenAI-compatible endpoints were uncapped and the declared value was metadata only). The cap
+is applied with setdefault in `ChatTransport.request`, `SpreadsheetModel._request` and the
+plain `CredentialSafeLitellmModel._request`; explicit per-call caps (summary requests) win.
+Both mini and micro plain paths read the value from the selected model config; undeclared
+fields still send no cap. docs/baselines/spreadsheetbench_swe.md records the change; treat
+output-token conditions as changed relative to pre-2026-11-04 runs.

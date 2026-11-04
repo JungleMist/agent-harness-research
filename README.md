@@ -1,0 +1,835 @@
+# Agent Harness Research
+
+新增原生数据准备入口见 [SpreadsheetBench-v2 数据准备](docs/data_preparation/spreadsheetbench_v2.md)（2026-11-04）；当前架构以文末最新日期记录为准。
+
+项目位置：`/home/sujunhang/agent-harness-research`（`sujunhang@3090-server`）。
+
+围绕固定基线 **Harbor 0.22.0 + mini-SWE-agent 2.4.6** 研究 agent-harness 优化。当前阶段通过 Harbor Docker 容器运行 SpreadsheetBench-2 benchmark 试验：本地单任务、Docker smoke、单题真实运行、批量故障隔离与逐任务轨迹汇总均可用，并实现了可选的 SpreadsheetBench SWE harness baseline（见 `docs/baselines/spreadsheetbench_swe.md`）。OpenHands SDK、其余 Harness 优化方法、自定义指标及结果对比分析仍保留为空文件或空目录，不提前实现。
+
+## 固定基线
+
+| 组件 | 版本 / 来源 |
+|---|---|
+| Python | `3.13.15`（`.python-version`）；项目限制 `>=3.13,<3.14` |
+| uv | 服务器当前 `0.12.19` |
+| Harbor | `0.22.0`，独立安装到本项目 `.venv`，沿用前期已检查版本 |
+| mini-SWE-agent | `2.4.6`，Git 子模块 + editable 安装 |
+| 子模块提交 | `a83fcae82d2a08f0ee0c688f9d137b3566c097f8`，官方标签 `v2.4.6` |
+| LiteLLM / OpenAI | `1.99.0` / `2.54.0` |
+| Pydantic / PyYAML | `2.13.5` / `6.0.3` |
+| pytest | `8.4.2`，dev 依赖组 |
+| Docker / Compose | 宿主机 `28.1.1` / `v2.35.1` |
+
+其余 Python 依赖由 `uv.lock` 精确锁定。该组合是当前通过工程测试的固定基线，不声称各包都是最新版本。未安装 OpenHands，也未更新服务器原有全局 Harbor 或其他工程的虚拟环境。
+
+## 研究目录
+
+```text
+agent-harness-research/
+├── pyproject.toml
+├── uv.lock                         # 固定基线依赖锁（2026-10-31 重建，见文末）
+├── .python-version
+├── .gitignore
+├── .gitmodules                     # 固定 mini-SWE-agent 子模块
+├── .env.example
+├── README.md / CLAUDE.md / AGENTS.md / BENCHMARK_PROTOCOL.md
+├── docs/
+│   └── baselines/spreadsheetbench_swe.md   # 已实现：SWE baseline 用法、来源与验证边界
+├── src/
+│   └── agent_research/
+│       ├── __init__.py
+│       ├── agents/
+│       │   ├── __init__.py
+│       │   ├── base.py                       # 空占位
+│       │   ├── mini_swe/
+│       │   │   ├── __init__.py
+│       │   │   ├── adapter.py                # 已实现：上游 loop 薄适配、smoke、超时/重试与凭证安全传输
+│       │   │   ├── extensions.py             # 已实现：可选 SpreadsheetBench SWE baseline（agent/model）
+│       │   │   └── spreadsheet_tools.py      # 已实现：view_xlsx/submit 工具 schema、解析与环境分发
+│       │   └── openhands/                    # 空占位（adapter.py / extensions.py）
+│       ├── optimizations/
+│       │   ├── __init__.py
+│       │   ├── base.py                       # 空占位
+│       │   ├── context_management.py         # 已实现：SWE baseline 的有状态摘要压缩与最近 N 次观测
+│       │   ├── tool_feedback.py              # 空占位
+│       │   ├── error_recovery.py             # 空占位
+│       │   └── trajectory_selection.py       # 空占位
+│       ├── benchmarks/
+│       │   ├── __init__.py
+│       │   ├── harbor_agent.py               # 已实现：Harbor 环境桥接、上下文及 ATIF
+│       │   ├── harbor_dataset.py             # 已实现：通用本地 Harbor 数据集派发与命名 rewards 汇总
+│       │   ├── adapters/spreadsheetbench_v2/   # 已实现：原始数据到 Harbor 任务的离线转换
+│       │   └── metrics.py                    # 空占位
+│       ├── prompts/
+│       │   ├── __init__.py                   # 已实现：提示词配置加载、校验与应用
+│       │   └── spreadsheetbench.py           # 已实现：任务可见路径与指令注入
+│       ├── resources/
+│       │   ├── spreadsheetbench_v2/           # 已实现：转换模板、评分快照、构建资源及来源
+│       │   └── spreadsheetbench_swe/         # 已实现：view_xlsx.py、source_tools.json、
+│       │                                     #   provenance.json、LICENSE.SWE-agent
+│       └── common/
+│           ├── __init__.py
+│           ├── config.py                     # 已实现：agent/model/prompt 配置组合
+│           ├── output.py                     # 已实现：统一默认输出目录命名
+│           ├── trajectory.py                 # 已实现：逐任务轨迹汇总导出
+│           └── llm.py                        # 空占位
+├── third_party/
+│   ├── mini-swe-agent/              # 已固定的官方 Git 子模块，未修改源码
+│   └── software-agent-sdk/          # 空占位（.gitkeep），暂不引入
+├── configs/
+│   ├── agents/
+│   │   ├── mini_swe.yaml            # 已实现：本地/Docker smoke 默认（50 步、900 秒、命令 15 秒）
+│   │   ├── mini_swe_harbor.yaml     # 已实现：Harbor 单题/批量默认（30 步、1200 秒、命令 60 秒）
+│   │   ├── spreadsheetbench_swe.yaml # 已实现：SWE baseline（50 步、1700 秒、命令 60 秒 + harness）
+│   │   └── openhands.yaml           # 空占位
+│   ├── models/
+│   │   ├── local_qwen38-27b.yaml    # 已实现：默认模型档案（openai/qwen3.8-27b，本地 8000）
+│   │   ├── local_qwen35-9b.yaml     # 已实现：openai/qwen3.5-9b，本地 8001
+│   │   ├── remote.yaml              # 已实现：全部回退环境变量 AGENT_MODEL/OPENAI_*
+│   │   └── spreadsheetbench_qwen38-27b.yaml # 已实现：SWE baseline 用，声明上下文 token 上限
+│   ├── prompts/
+│   │   ├── mini_swe.yaml            # 已实现：默认 system/instance 模板
+│   │   └── spreadsheetbench_swe.yaml # 已实现：SWE baseline 观测/摘要/错误模板
+│   ├── experiments/
+│   │   ├── baseline.yaml            # 已实现：单任务工程 smoke 配置（含固定镜像 ID）
+│   │   └── combined/context_optimized/recovery_optimized.yaml  # 空占位
+│   └── benchmarks/
+│       ├── swe_bench.yaml / terminal_bench.yaml               # 空占位
+│       └── datasets/                # 已清空（旧协议锁文件目录）
+├── scripts/
+│   ├── prepare_spreadsheetbench.py       # 显式原始数据/输出路径，离线转换
+│   ├── build_spreadsheetbench_image.py   # 读取转换清单，一次构建共享镜像
+│   ├── run_agent.py                 # 已实现：本地单任务 / 离线 smoke
+│   ├── run_benchmark.py             # 已实现：本地 Harbor 数据集 / Docker smoke
+│   ├── run_harbor_task.py           # 已实现：单题 / 本地 Harbor 数据集入口
+│   ├── run_spreadsheetbench_full.sh # 已实现：批量运行与逐题故障隔离
+│   ├── export_trajectories.py       # 已实现：轨迹汇总导出 CLI
+│   └── compare_results.py           # 空占位
+├── tests/
+│   ├── unit/                        # 10 个文件；test_config.py、test_optimizations.py 为空占位
+│   └── integration/                 # 含数据集 CLI 回归；test_openhands.py 为空占位
+├── datasets/
+│   ├── mini-dataset/                # 4 个 Harbor 任务
+│   ├── spreadsheetbench-v2/         # 297 个转换后的 Harbor 任务 + conversion_manifest.json
+│   └── test_datasets/               # fix-python-code（MCP 修复验证任务）
+├── docker/
+│   ├── agent-runner.Dockerfile      # 空占位
+│   └── spreadsheetbench-v2/         # SpreadsheetBench-2 任务镜像 Dockerfile 与本地 wheels
+└── results/                         # 实验产物不提交，保留 .gitkeep
+```
+
+除上面标注“已实现”的模块与工程配置外，规划文件均为空，包括统一 Agent 基类、OpenHands 适配、其余优化扩展点（`optimizations/base.py`、`tool_feedback.py`、`error_recovery.py`、`trajectory_selection.py`）、`common/llm.py`、`benchmarks/metrics.py`、`scripts/compare_results.py`、`docker/agent-runner.Dockerfile` 与对应空占位测试；不放置假实现。`.venv/`、`.cache/`、`.pytest_cache/` 为运行生成且忽略的目录。上游子模块内部文件属于第三方项目，不受本项目空占位约束。
+
+## 安装与复现
+
+已在服务器创建本项目独立 `.venv`。在项目根目录执行，使用现有 uv 的绝对路径或将其目录加入 PATH：
+
+```bash
+cd /home/sujunhang/agent-harness-research
+export PATH="$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR="$PWD/.cache/uv"
+git submodule update --init --recursive
+uv sync --locked
+uv lock --check
+uv pip check
+```
+
+保留 `uv.lock` 和子模块的固定 gitlink；不要用 `git submodule update --remote` 更新研究基线。初始化了主项目 Git（`main`），本轮未创建提交或推送。后续提交项目时应一并包含 `.gitmodules`、子模块 gitlink、`.python-version` 和 `uv.lock`。
+
+## 基本测试
+
+```bash
+# 单任务：真实 upstream DefaultAgent + 工具调用解析 + 临时工作目录，响应为本地确定性模拟。
+uv run --locked python scripts/run_agent.py --smoke
+
+# 不依赖 Docker 的测试；真实 Docker 项默认跳过。
+uv run --locked pytest -q
+
+# 全部基本测试，包含真实 Harbor Job → Docker → agent → verifier。
+RUN_DOCKER_TESTS=1 uv run --locked pytest -q --junitxml=results/pytest.xml
+
+# 单独复现 Harbor Docker smoke。
+uv run --locked python scripts/run_benchmark.py --smoke
+```
+
+Smoke 任务要求创建 `smoke.txt`，内容为精确的 `harbor-mini-ok\n`。它使用本地确定性模型响应，但保留真实 mini-SWE-agent `DefaultAgent`、LiteLLM tool-call 解析、命令执行、结束判定、轨迹保存，以及 Harbor Job、Docker 和 verifier。**没有调用真实推理 API，也不构成模型能力分数。**
+
+自定义 Harbor 类为 `agent_research.benchmarks.harbor_agent:ResearchMiniSweAgent`。mini loop 在宿主机项目 `.venv` 内运行，工具调用通过 `HarborEnvironmentBridge` 路由到任务容器，避免每次试验动态安装不同的 agent 版本。原生轨迹保存为 `mini-swe-agent.trajectory.json`，使用 Harbor 自带转换器生成 ATIF `trajectory.json`；本轮不实现 `common/trajectory.py` 或自研指标。
+
+Docker smoke 使用服务器已存在的 `python:3.12-slim` 对应本地不可变 image ID：
+
+```text
+sha256:ec7d6c95cd3692a2e2d228a8b1ca74e4025b54121fcc4c5da6f09cfa473315ad
+```
+
+它在 `baseline.yaml` 中固定，Compose 设置 `pull_policy: never` 与 `network_mode: none`，无须构建或下载镜像，单任务、单并发，结束后由 Harbor 删除试验容器。Harbor 0.22.0 的 `task.toml network_mode="no-network"` 在该 Docker 初始化路径下被拒绝，因此此 smoke 的断网通过 Compose 原生配置实现，未修改 Harbor。迁移至另一服务器时须先提供同一镜像，或显式更新该配置并重做测试。
+
+### 2026-10-26 验证记录
+
+- `uv lock --check`：通过；`uv pip check`：110 个已安装包兼容。
+- 完整测试：**9 passed in 18.76s**，含真实 Docker trial；JUnit 位于 `results/pytest.xml`。
+- 单任务 CLI：`Submitted`，输出文件内容正确；Harbor / mini-SWE-agent CLI `--help` 均成功。
+- 真实 Harbor trial：`exception_info=null`、`reward=1.0`、`exit_status=Submitted`、`engineering_smoke=true`，模拟 token / cost 为 0。
+- 成功试验产物：`results/pytest-docker-50a16e46/summary.json` 与 `results/pytest-docker-50a16e46/jobs/smoke-a15c6f1e/mini-smoke__Gc9TWHP/`。
+- 本轮测试的 `mini-smoke` 容器检查无残留；第三方子模块工作树未修改。
+
+测试覆盖：固定版本、完整 mini loop 与真实文件写入、步数上限不会误判为成功、异常时仍保存轨迹、Harbor 动态发现自定义 agent、命令桥接、原生/ATIF 轨迹、非零退出码的提交标记拒绝、取消后拒绝执行新命令、真实 Docker verifier。
+
+## 真实模型的入口与当前边界
+
+需要真实推理时，将 `.env.example` 复制为 `.env` 并填写模型与 API 配置；凭证只通过环境传递，不写入代码或实验 YAML。单任务入口如下（模型必须支持 bash function calling）：
+
+```bash
+uv run --locked python scripts/run_agent.py \
+  --task "你的任务" \
+  --workdir /path/to/explicit-workspace \
+  --output results/real-task/trajectory.json
+```
+
+该入口使用上游 `LocalEnvironment`，会在指定目录执行模型生成的 shell 命令；实际 benchmark 应通过 Harbor 容器路径。默认 8 次模型查询、60 秒 loop 时间、15 秒单命令超时；上游 `cost_limit=0.25` 在查询前检查累计成本，并非严格单次请求费用上限。未知模型需按 LiteLLM 要求配置成本信息。
+
+本轮没有验证真实 Endpoint、API Key、模型工具调用能力、正式 Terminal-Bench/SWE-bench 数据集、批量试验或优化效果。Harbor 适配器当前要求任务工作目录 `/workspace`，正式 benchmark 的目录/权限适配留待后续实现。
+
+服务器根分区在搭建前已用 96%、可用约 88G；后续并行容器、镜像、数据集与轨迹需要单独规划容量，本轮未清理已有项目或容器。
+
+## 官方接口参考
+
+- mini-SWE-agent v2.4.6 源码：https://github.com/SWE-agent/mini-swe-agent/tree/v2.4.6
+- Harbor v0.22.0 自定义 agent 接口：https://github.com/harbor-framework/harbor/blob/v0.22.0/docs/content/docs/agents/index.mdx
+
+接口已用 Context7 文档与本轮固定版本实际源码交叉核对，最终以锁定源码和通过的测试为准。
+
+
+## 2026-10-29：Harbor 内置 mini-SWE-agent 的 MCP 导入修复
+
+本节针对 `harbor run -a mini-swe-agent` 的容器内安装路径；与前面的宿主机自定义适配器分开。
+
+- 上游问题：https://github.com/BerriAI/litellm/issues/46045 。普通 `tools=` 调用可能导入未安装的可选 MCP 模块。
+- 单独在任务镜像预装 `mcp` 不可靠：Harbor 0.22.0 再执行 `uv tool install mini-swe-agent --with litellm --with orjson --with fastapi`，会重新解析并卸载不在本次依赖集合中的 MCP 包；agent 参数 `litellm=1.105.1` 也没有传递到这条安装命令。
+- 修复位置：`datasets/test_datasets/fix-python-code/environment/Dockerfile`。新增 `UV_CONSTRAINT=/opt/mini-swe-constraints.txt`，约束 `mini-swe-agent==2.4.6` 与 `litellm==1.105.1`，使 Harbor 后续重新安装仍遵循约束。主项目 `uv.lock`、宿主机全局 Harbor 和第三方源码未修改。
+- 构建验证镜像：`agent-harness-research/mini-mcp-fix:20261029`。需重建任务镜像后运行，旧镜像不会自动获得 ENV 修复；可在 Harbor 命令加 `--force-build`。
+- 针对性验证：重放上面的原始安装命令，再向容器内本地 HTTP 模拟端点调用真正的 `litellm.completion(..., tools=...)`。在 MCP 已被卸载时，仍正确收到 bash tool call，验证通过；未调用真实外部 API。
+- 验证脚本、构建日志与安装日志：`results/mcp-fix-20261029/`；修改前 Dockerfile 备份为该目录的 `Dockerfile.before`。
+
+- 真实模型复测（2026-10-29）：`jobs/mini-mcp-fix-20261029/fix-python-code__hqtvSg9/`，mini-SWE-agent 2.4.6 + `openai/deepseek-flash`，原生 exit_status 为 `Submitted`，verifier 7 项测试全部通过、reward=1.0、exception_info=null，日志无 MCP 导入错误。模型 token 已记录；cost=0 是该路径的计费记录，不据此认定 API 免费。
+
+## SpreadsheetBench-2 benchmark 控制
+
+已实现命令超时传递、工作簿 artifact 收集和批量故障隔离。2026-10-30 起取消 benchmark 运行协议锁，可直接修改任务、镜像和超时配置后运行。使用与边界见 [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md)。
+
+## mini-SWE-agent 模型配置
+
+在 `configs/models/local.yaml` 或 `--model-config` 选择的配置文件的 `model` 中设置 `name`、`base_url`、`api_key`。
+`--model` 覆盖 YAML 的 name；三个 YAML 字段分别为空或缺失时，回退到 `AGENT_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY`。
+项目 `.env` 通过 dotenv 加载，已有进程环境变量不被覆盖。API key 也可写成 `${ENV_VAR}` 引用。
+本地运行、Harbor 单任务及全量 bash 入口使用同一解析规则。生成的 override YAML 仅保存临时环境变量引用，模型轨迹配置不序列化明文 key。
+实际 key 不应提交到版本库；示例配置保留 null，通过 `.env` fallback 保持现有运行方式可用。
+
+## 本地模型费用映射
+
+`model.cost_tracking` 支持 `auto`、`default`、`ignore_errors`。默认 auto 对 loopback、私有 IP 和 host.docker.internal 地址使用 ignore_errors，公网服务保持严格费用统计。其他本地 DNS 名或自定义网关可显式设置 ignore_errors。该选项会传入实际 LitellmModel 构造器及 Harbor override 配置，不依赖 SDK 导入时读取环境变量。
+价格未知时上游的 instance_cost=0 是占位值，轨迹与 Harbor context 的 cost_estimate_available=false 表示费用不可估算，并不代表实际推理成本为零。不会伪造价格，也不会修改上游子模块。已有失败任务需用新运行重新启动。
+
+## 模型请求超时与重试（借鉴 SpreadsheetBench-2）
+
+原项目 SWE-agent 的 RetryConfig 默认总尝试次数 20，wait_random_exponential(min=10,max=120)；模型请求不强制固定 30 秒，可通过 completion_kwargs 设置。工具命令另设 60 秒，连续 3 次命令超时后退出。
+当前 mini 适配器借鉴独立模型请求配置与应用层随机指数退避，不直接照搬底层 SDK 的长默认超时。
+model.request_timeout 默认 300 秒；model.retry 默认 retries=20、min_wait=10、max_wait=120，其中 retries 表示包括首次在内的总尝试次数。仅重试 Timeout、连接失败、限流和服务端内部错误；认证及参数错误立即失败。SDK num_retries=0，mini 上游外层重试在此扩展类禁用，避免重试层叠。
+请求等待和退避均受 agent 剩余 wall_time 限制，耗尽后按 TimeExceeded 交给原有评分流程；不会修改 benchmark 的 bash 命令 60 秒协议。注意网络库的 timeout 并不等价于能强杀一切阻塞的进程级硬截止，Harbor 外层时间限制仍是最后约束。
+原生轨迹 info.request_attempts 与 info.request_events 记录每次请求尝试及耗时；逻辑 agent.api_calls 不包含全部重试尝试。运行协议中另存 model_request 配置。需要重新启动任务，旧进程不会自动加载。
+此次改动未修改上游 mini 子模块，也没有移植 SWE-agent 的工具超时反馈／连续超时终止机制，以免把 harness 策略变更混入本次 API 超时修复。
+
+
+## 2026-10-30：探索阶段取消运行协议锁
+
+单任务与批量入口不再生成、读取或验证 benchmark 锁；删除 `--benchmark-lock`、
+锁生成脚本、协议锁模块和 `configs/benchmarks/` 下的旧 `.lock.json`。
+任务集合、任务文件、资源、镜像与命令超时可直接调整，不再因相对旧协议的变化而拒绝运行。
+批量 `--dry-run` 仅发现任务并显示配置，无需 Docker 镜像预检。
+运行参数、模型与配置哈希记录、输出目录保护、预算、评分和单题故障隔离仍保留。
+旧实验产物中的锁文件作为历史记录保留，不会被新入口读取。
+依赖安装用的 `uv.lock` 和上游子模块版本固定保持不变。
+
+不再冻结运行条件后，跨运行或同批任务的结果未必严格可比；
+修改共享数据或镜像时应自行区分实验条件。具体命令见 `BENCHMARK_PROTOCOL.md`。
+
+验证：`.venv/bin/pytest -q` 为 **32 passed, 1 skipped**（默认跳过真实 Docker trial）；
+包括单任务无锁启动、运行中任务／镜像改动、不同命令超时，以及 297 个 stub 任务在
+1／4 并发下注入故障后继续完成。`datasets/Debugging` 的 100 题 dry-run 在
+`--command-timeout 120` 下通过；未调用真实模型 API。
+
+## 2026-10-30：SpreadsheetBench 多指标 reward
+
+转换后的 `verifier/reward.json` 包含 `reward`、`regression_accuracy` 和
+`modification_accuracy`。`reward` 保留原评分器的二值 accuracy，仍用于通过率；
+两项准确率保留原评分器数值，包括四位小数及 regression >= 0.998 归为 1.0。
+不再输出 `reward.txt`，基础设施评分异常时清除两种旧 reward 文件并报错。
+
+全量脚本的逐题 `status.json` 保留两项准确率；`summary.json.accuracy_metrics`
+分别记录 `mean` 和 `scored_tasks`。只对正常评分且存在该指标的任务求均值；
+旧版二值任务兼容运行，未记录的准确率不补成 0。所有任务仍在总题数分母中，
+单题异常继续隔离。历史 results 不回写，现有共用 Docker 镜像无需重建。
+
+已更新 `datasets/spreadsheetbench-v2`、`datasets/Debugging`、`datasets/mini-dataset`
+中原转换器生成的 401 份评分脚本；原脚本及修改清单位于
+`results/reward-schema-update-20261030-111638/`。
+转换源码与可迁移 ZIP 在 SpreadsheetBench-2 仓库的
+`harbor/adapters/spreadsheetbench-v2/` 和 `harbor/dist/`。
+
+验证：本地转换与 reward 文件契约 8 项通过；真实工作簿完整修复得到 (1,1,1)，
+漏改一处得到 (0,1,0.875)，缺失和损坏输出得到 (0,0,0)。服务器批量测试
+5 项通过，覆盖旧版结果、部分准确率、异常指标、任意数据集与 297 题故障隔离；
+以上均未调用模型 API。
+
+真实 Harbor Oracle 部分修复试验同样读取到三项 reward (0,1,0.875)，无 exception；证据：`results/reward-json-check-20261030-111840/jobs/partial-reward/debugging-09-02__BbxqU6n/result.json`。
+
+
+## 2026-10-30：逐任务汇总 Harbor trajectories
+
+核心实现：`src/agent_research/common/trajectory.py`；CLI：`scripts/export_trajectories.py`。
+仅传入已有结果目录，任务从该目录内的 `tasks/`、`tasks.nul` 和 Harbor trial 元数据提取，
+不会重新读取数据集、调用模型或启动 Docker。
+
+```bash
+cd /home/sujunhang/agent-harness-research
+.venv/bin/python scripts/export_trajectories.py --output results/qwen35-9b-full
+# 同一功能也可通过模块入口执行：
+.venv/bin/python -m agent_research.common.trajectory --output results/qwen35-9b-full
+```
+
+产物写在所选目录下：
+
+```text
+results/qwen35-9b-full/trajectories/
+├── index.json
+├── debugging-01-01.json
+├── debugging-01-02.json
+└── ...
+```
+
+每题 JSON 含 `task`、`attempts`、任务 `status`（有批量状态文件时）和 `issues`。
+每次尝试保留 `trial`、相对源路径、格式、完整 `trajectory`、多指标 `rewards`、
+`agent_result`、异常和时间；同题多次尝试均保留，不按最高 reward 或最后一次筛选。
+优先使用 `agent/trajectory.json` 的 ATIF，缺失／损坏时回退到原生 mini-SWE-agent 轨迹。
+未开始、缺失或损坏的任务仍记录在导出中，未知轨迹／reward 不伪造成成功或零分。
+索引记录任务、trial、可用轨迹数量及逐题问题数。
+
+支持项目批量目录、单题启动器输出、普通 Harbor job 目录和单个 trial 目录；
+`--output` 同时指定来源与导出父目录。任务名含路径时编码成安全文件名，映射保留在索引。
+重复运行会刷新当前任务文件与索引，并跳过 `trajectories/`，不会递归汇总自身或修改原始轨迹。
+运行尚未结束时的导出只是当时快照，可在结束后重跑。被移除任务的旧导出文件不会自动清理，
+读取本次任务集合应以 `index.json` 为准。
+
+专项测试：`.venv/bin/pytest -q tests/unit/test_trajectory_export.py`。
+
+验证：完整回归 **43 passed, 1 skipped**（默认跳过真实 Docker trial）。
+实际 `results/qwen35-9b-full` 导出 **297 个任务、297 次尝试、297 份轨迹**，
+逐份比对源 JSON 一致，567 个 ATIF／原生轨迹源文件哈希未改变；
+`results/debugging-01-02` 的 1 个任务、2 次尝试同样成功导出。
+以上汇总仅处理已有结果，未调用模型 API。
+
+
+## 2026-10-31：agent／model／prompt 独立配置与组合
+
+本次改变旧的“模型和提示词都内嵌在 agent YAML”约定，启用原先占位的
+`common/config.py`，符合在固定上游 loop 外组合实验变量的方向。
+`prompts/` 独立负责提示词配置校验和应用，渲染仍由未修改的 DefaultAgent 执行。
+Python 依赖、上游版本、评分、重试语义和运行锁取消方针保持不变。
+后续执行任务前先检查请求与当前开发方针是否一致；有实质差异先指出。
+
+```text
+configs/
+├── agents/
+│   ├── mini_swe.yaml          # 本地／Docker smoke 默认：50 步、900 秒、命令 15 秒
+│   └── mini_swe_harbor.yaml   # Harbor 单题／批量默认：30 步、1200 秒、命令 60 秒
+├── models/
+│   ├── local.yaml            # 默认，迁移原有模型名、本地端点和请求／重试配置
+│   └── remote.yaml           # 从 AGENT_MODEL、OPENAI_BASE_URL、OPENAI_API_KEY 回退取值
+└── prompts/
+    └── mini_swe.yaml          # 迁移原有 system_template 与 instance_template，文本不变
+```
+
+三个目录中的文件可独立复制、修改、组合；当前执行后端仍是 mini-SWE-agent，
+不自动实现空占位的 OpenHands 或保证任意模型具备 bash tool calling 能力。
+agent YAML 只含 `agent` 执行预算与 `environment`；model YAML 只含 `model`；
+prompt YAML 只含 `prompts`，包含 `system_template` 和 `instance_template`。
+Jinja 的 `{{ task }}` 等变量保留到上游运行时渲染，不在读取 YAML 时提前替换。
+
+所有运行 CLI 接受三个独立选项，路径按调用时的工作目录解释：
+
+```bash
+# 本地离线 smoke；自选三类配置，无真实模型调用。
+.venv/bin/python scripts/run_agent.py --smoke \
+  --agent-config configs/agents/mini_swe.yaml \
+  --model-config configs/models/local.yaml \
+  --prompt-config configs/prompts/mini_swe.yaml
+
+# Harbor 单题：仅选择配置文件即可，无需把模型参数再复制进 agent 文件。
+.venv/bin/python scripts/run_harbor_task.py \
+  --task datasets/mini-dataset/debugging-01-02 --output results/composed-single \
+  --agent-config configs/agents/mini_swe_harbor.yaml \
+  --model-config configs/models/remote.yaml \
+  --prompt-config configs/prompts/mini_swe.yaml
+
+# 批量预览组合；去掉 --dry-run 后才实际运行。
+scripts/run_spreadsheetbench_full.sh --dataset datasets/spreadsheetbench-v2 --dry-run \
+  --agent-config configs/agents/mini_swe_harbor.yaml \
+  --model-config configs/models/local.yaml \
+  --prompt-config configs/prompts/mini_swe.yaml
+```
+
+`run_benchmark.py --smoke` 也接受三个选项；smoke 固定使用脚本模型，不进行真实推理。
+配置优先级：显式 `--model` 覆盖模型名；显式 `--steps/--wall-time/--command-timeout`
+覆盖所选 agent 配置（这些预算选项用于 Harbor 单题／批量入口）。
+其他模型字段继续按“所选 YAML 非空值 > 环境／.env > 内置默认”解析，
+已有进程环境优先于 `.env`。model 的请求超时与 agent 的工具命令超时继续独立。
+
+历史组合式 YAML 和 Harbor 生成的临时组合配置仍可读取；显式选定的 model／prompt
+文件整体替换对应内嵌部分，避免旧端点或旧提示词悄悄渗入新组合。
+新配置源路径和 SHA256 记录在本地轨迹、Harbor `run_protocol.json` 和批量配置中，
+用于追溯，不比较哈希、不冻结文件，也不阻止探索性修改。
+Harbor 的运行快照保留临时环境变量形式的 API key 引用，不将明文凭证写入产物。
+
+验证：`RUN_DOCKER_TESTS=1 .venv/bin/pytest -q` 为 **54 passed**，
+包括真实 Harbor Docker smoke、三类配置的交叉组合、提示词进入真实上游 loop、
+调用者相对路径传递、CLI 预算覆盖、旧组合快照读取和凭证不落盘。
+已逐项比较默认本地／Harbor 组合与重构前有效配置，完全一致；
+现有 297 题数据集的三类配置组合 dry-run 与显式模型／预算覆盖通过。
+未调用真实模型 API。完整回归同时清理了引用已删除拼写兼容入口的陈旧测试，未恢复该入口。
+
+
+## 2026-10-31：mini 上的 SpreadsheetBench SWE harness baseline
+
+新增可选 `spreadsheetbench_swe` baseline，复现服务器 SpreadsheetBench-2 的
+`spreadsheet.yaml` + `spreadsheet_compact.yaml`：现有 bash 加 view_xlsx／submit 两个工具、
+任务提示词注入、最近三次观测保留、80% 输入 token 预算触发的有状态摘要和紧急压缩。
+复用项目内预留扩展位置，通过 mini 的 query hook／模型／环境接口接入；不修改上游源码，
+原有普通 mini baseline 和评分逻辑保持不变。对应的开发约定已更新，后续仍先检查请求与方针是否一致。
+
+配置分别为 `configs/agents/spreadsheetbench_swe.yaml`、
+`configs/models/spreadsheetbench_qwen38-27b.yaml`、`configs/prompts/spreadsheetbench_swe.yaml`。
+使用方法、源代码哈希、许可、指标记录和复现边界见
+[baseline 说明](docs/baselines/spreadsheetbench_swe.md)。
+默认模型引用也从已不存在的 local.yaml 修正为现有 local_qwen38-27b.yaml，
+没有恢复已删除文件或覆盖用户的 Qwen3.5／Qwen3.8 模型配置。
+摘要调用共享模型端点与预算并计入 token/cost；原始历史保留，只处理发给模型的视图。
+当前仅承诺经验证的 harness 功能复现，不声称与原 SWE-agent 轨迹、历史评分或模型能力等价。
+
+验证：完整回归 **74 passed**（含原 mini 与新 baseline 的真实 Docker 测试）。
+源工具 schema 完全一致；5 组压缩、4 组历史处理场景与源实现对照一致。
+真实容器 smoke 验证三个工具和 workbook artifact；脚本仅复制输入，reward=0，
+属于工程验证而非模型能力分数。证据与完整边界见 baseline 说明；未调用真实模型 API。
+
+
+## 2026-10-31：统一默认输出目录
+
+四个运行入口未指定 `--output` 时，使用项目根目录下：
+
+```text
+results/<dataset>_<agent>_<model>_<YYYYMMDDHHmm>/
+# 示例：
+results/spreadsheetbench-v2_spreadsheetbench_swe_openai-qwen3.8-27b_202610311530/
+```
+
+统一实现为 `src/agent_research/common/output.py`，时间按 `Asia/Shanghai`、分钟精度生成。
+`dataset` 为批量 `--dataset` 目录名，Harbor 单题为任务目录的父目录名；
+`agent` 为所选 agent 配置文件名（去掉 `.yaml`），`model` 为优先级解析后的实际模型名。
+模型名的 `/`、空格等不安全路径字符转为 `-`，超长字段截断并附短哈希；原值保留在运行记录中。
+
+本地自由文本任务没有数据集目录，使用 `local`；本地／Harbor 生成的 smoke 分别用
+`local-smoke`／`harbor-smoke`，模型名为实际的 `openai/harness-smoke`，避免标成真实模型实验。
+本地默认轨迹写在新目录的 `trajectory.json`，默认 smoke workspace 也放在同一目录下。
+
+显式 `--output` 优先：Harbor 单题／批量／Docker smoke 继续接受输出目录；
+本地 `run_agent.py --output FILE` 继续接受轨迹文件，以兼容原用法。
+轨迹汇总入口的 `--output` 表示已有结果来源，仍需显式提供，不生成新运行目录。
+
+分钟精度不能区分同一分钟内相同 dataset/agent/model 的两次启动（也包括多个单题启动）。
+自动目录已存在时直接报错并提示另选 `--output`，不会覆盖旧结果或添加额外随机后缀。
+批量 `--dry-run` 显示 `output` 字段但不创建目录，正常批量配置也记录该字段。
+这些只是命名和输出保护，不引入运行锁或修改评分、模型／agent 预算。
+
+验证：命名相关 16 项通过；完整非 Docker 回归 **79 passed, 2 skipped**。
+真实 spreadsheetbench-v2 的 297 题 dry-run 显示符合新格式的默认路径且未运行模型。
+覆盖北京时间、路径字符处理、超长字段、同分钟防覆盖、单题／批量／smoke 默认路径、
+显式轨迹文件与结果目录兼容，以及批量失败隔离；本次未重跑两个 Docker 测试。
+
+
+## 2026-10-31：模型配置档案盘点与文档目录同步
+
+本轮为纯文档同步：通读当前源码、配置与测试后，将 README 开头的研究目录树重写为实际实现状态，
+未修改任何代码、配置或评分行为；各日期章节的历史记录保持原样。
+
+- 模型配置档案现有四份：`local_qwen38-27b.yaml`（默认，`openai/qwen3.8-27b`，本地 8000 端点）、
+  `local_qwen35-9b.yaml`（`openai/qwen3.5-9b`，本地 8001 端点）、
+  `remote.yaml`（name/base_url/api_key 全空，回退 `AGENT_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY`）、
+  `spreadsheetbench_qwen38-27b.yaml`（SWE baseline 用，声明 `max_input_tokens`/`max_output_tokens`）。
+  早期章节树中的 `configs/models/local.yaml` 已删除；`common/config.py` 的
+  `DEFAULT_MODEL_CONFIG` 指向 `local_qwen38-27b.yaml`，与 CLAUDE.md 一致。
+- 目录树新增此前漏记的条目：`docs/baselines/spreadsheetbench_swe.md`、
+  `src/agent_research/prompts/`（含 `spreadsheetbench.py`）、
+  `resources/spreadsheetbench_swe/`（授权查看器、provenance、MIT 许可）、
+  `common/output.py`、`agents/mini_swe/spreadsheet_tools.py`、
+  `scripts/run_harbor_task.py` 与 `run_spreadsheetbench_full.sh`、
+  `docker/spreadsheetbench-v2/`（任务镜像 Dockerfile 与本地 wheels）。
+  `configs/benchmarks/datasets/` 为已清空的旧协议锁目录；顶层 `jobs/` 目录已不存在。
+- 发现 `uv.lock` 不在工作区（未被 `.gitignore` 忽略，也未进入 git 索引，项目内外均无副本），
+  `uv run --locked`、`uv sync --locked` 与 `uv lock --check` 当前会失败。
+  本轮未擅自重建锁文件：重新解析可能使传递依赖相对原基线悄悄漂移；
+  恢复或重建前应先确认缺失原因。验证改用现有 `.venv` 直接执行。
+
+验证：`.venv/bin/python -m pytest -q` 为 **79 passed, 2 skipped**（默认跳过真实 Docker trial），
+与上一节记录一致，说明代码与文档记载的基线状态吻合。未调用真实模型 API。
+
+
+## 2026-10-31：uv.lock 重建与标准命令路径恢复
+
+上一节记录的 `uv.lock` 缺失已处理：通过 `uv lock` 重建锁文件（解析 113 个包），
+`uv sync` 使项目 `.venv` 与新锁一致。标准命令路径（`uv run --locked`、`uv sync --locked`、
+`uv lock --check`）恢复可用。
+
+- 顶层精确 pin 全部不变：harbor 0.22.0、mini-swe-agent 2.4.6（third_party 固定子模块 editable）、
+  litellm 1.99.0、openai 2.54.0、pydantic 2.13.5、pyyaml 6.0.3、pytest 8.4.2；
+  Python 仍为 3.13.15。固定基线表无需修改。
+- 边界说明：原锁文件没有备份，传递依赖为本次重新解析的结果，无法与丢失前的锁逐包比对；
+  以本轮 `uv lock --check`、`uv pip check` 与完整回归通过作为当前基线证据。
+  后续首次提交时应包含重建的 `uv.lock`（沿用既有提交约定）。
+
+验证：`uv lock --check` 通过（Resolved 113 packages）；`uv pip check` 全部兼容；
+`uv run --locked pytest -q` 为 **79 passed, 2 skipped**（默认跳过真实 Docker trial），
+与本日早前 `.venv` 直跑结果一致。未调用真实模型 API。
+
+
+## 2026-11-01：Python 运行入口支持本地 Harbor 数据集
+
+`run_benchmark.py --dataset DIR` 可运行本地 Harbor
+数据集目录；`DIR` 直接包含任务子目录（task.toml、instruction.md、environment/、tests/）。
+忽略无 task.toml 的共享目录；预检发现空目录、无效任务或已有输出目录时在推理前报错。
+目前 `--dataset` 接受本地路径，不解析 Harbor registry 的 `name@version`。
+
+```bash
+# 只检查任务发现、配置与预计输出路径；不创建运行目录，也不调用模型。
+.venv/bin/python scripts/run_benchmark.py \
+  --dataset datasets/spreadsheetbench-v2 --dry-run
+
+# 运行 SWE harness baseline，可独立选择配置；未指定 --output 时使用统一默认目录。
+.venv/bin/python scripts/run_benchmark.py \
+  --dataset datasets/spreadsheetbench-v2 --workers 2 \
+  --agent-config configs/agents/spreadsheetbench_swe.yaml \
+  --model-config configs/models/spreadsheetbench_qwen38-27b.yaml \
+  --prompt-config configs/prompts/spreadsheetbench_swe.yaml
+
+# 单任务使用独立入口。
+.venv/bin/python scripts/run_harbor_task.py --task datasets/mini-dataset/debugging-01-02
+```
+
+数据集入口使用 `src/agent_research/benchmarks/harbor_dataset.py`，通过独立子进程复用
+原有单题启动器。`--workers` 默认 1；支持 `--model`、`--steps`、`--wall-time`、
+`--command-timeout` 和三类独立配置。每题执行失败后继续派发，全部完成后，基础设施／
+启动／评分文件错误导致退出码 1；正常低分或 0 分不导致非零退出。
+任务日志／轨迹保存在 `output/tasks/<task>/`，根目录记录 `batch_config.json`、`tasks.nul`、
+`summary.json` 和 `error_tasks.txt`，可直接使用原有轨迹汇总 CLI。
+
+该通用入口保留各任务全部命名 rewards（包括连续值、自定义名称），
+`summary.json.reward_metrics.<name>` 记录 mean 与 scored_tasks，仅统计正常评分且含该指标的任务。
+`completed` 表示执行与评分完成，不表示任务通过；不为任意 Harbor 数据集推定通过阈值。
+旧 `run_spreadsheetbench_full.sh` 继续保留 SpreadsheetBench 专用 passed/failed 与准确率汇总。
+
+`run_benchmark.py` 的 `--dataset` 与生成任务的 `--smoke` 互斥；
+`run_harbor_task.py` 必须传 `--task`，可加 `--smoke` 对该单题使用脚本模型做工程验证。
+`--dataset`、`--workers`、`--dry-run` 仅属于 `run_benchmark.py` 的数据集模式。
+原有单题和生成 smoke 的调用方式保持兼容。
+
+适用条件沿用已有适配器：任务镜像需提供 `/workspace`，实际镜像构建／容器资源／网络由 Harbor
+和任务配置处理。普通任务选 mini_swe_harbor；SpreadsheetBench SWE profile 的工作簿提示词
+注入要求任务具有对应可见输入／输出路径。此次不更改评分器、依赖、上游子模块或添加运行锁。
+
+
+本节验证：最终完整默认回归 **91 passed, 3 skipped**（三个真实 Docker 测试按默认设置跳过）；
+新增数据集 Docker 测试单独启用后 **1 passed**，产物位于
+`results/pytest-harbor-dataset-9ba328f1/`：1 题 completed、0 errors、reward=1，
+轨迹导出 task/trial/trajectory 各 1，issue_count=0。该结果使用脚本模型，不是模型能力评估。
+实际 297 题 baseline 配置 dry-run 通过，默认目录命名正确且未创建运行目录／调用推理 API。
+回归覆盖两个 CLI、路径空格、互斥参数、独立配置与预算覆盖、并发上限、各类单题失败继续派发、
+状态文件写入失败隔离、自定义连续／负值 rewards、零分与基础设施错误分离、输出防覆盖和轨迹导出。
+上游 mini-SWE-agent 工作区保持干净；依赖和评分器未修改。
+
+
+## 2026-11-01：Harbor 入口实时日志（按最终要求修订）
+
+取消 heartbeat 和单题 Job／trial 阶段事件，不在无新输出时生成日志。
+单题与批量采用以下不同格式，均无需额外参数：
+
+- `run_harbor_task.py --task DIR`：原始运行输出实时写入所选输出目录的 `run.log`，
+  同时打印到终端，不额外添加时间戳或生命周期事件。包含原有 LM retry、LiteLLM 提示、
+  Harbor 进度、原生／子进程输出和最终 JSON；保留已有文本及 ANSI 颜色转义。
+  最终 JSON 仍经 stdout 输出，过程输出经 stderr 输出。
+- `run_benchmark.py --dataset DIR`：
+  输出根目录 `run.log` 持续追加带北京时间／时区时间戳的日志，终端 stderr 同时输出相同日志。
+  子任务输出实时转发，每条转发记录带任务名；任务开始／结束报告进度、耗时、rewards 和错误。
+  静默等待模型时不周期打印日志。
+- 批量每题仅保存原始 `tasks/<task>/run.log`，由父进程捕获完整子进程 stdout/stderr，
+  包含导入／启动错误及最终 JSON；不添加时间戳／监控事件，不再生成 `launcher.log`。
+  时间戳和任务名前缀只加在根目录及终端的汇总副本，不写回每题日志。
+- `run_benchmark.py --smoke` 是单题工程检查，采用原始日志格式。
+  `--dry-run` 仍不创建输出目录或日志；已有输出保护、任务失败隔离、评分及退出码语义沿用原实现。
+  单题异常／取消时继续将 `run_protocol.json.run_status` 标记为 `error`／`cancelled`。
+
+```bash
+# 查看批量运行的全局实时日志（每行带时间戳）。
+tail -F results/my-new-run/run.log
+
+# 查看某题原始输出。
+tail -F results/my-new-run/tasks/task-name/run.log
+
+# 筛选批次进度及错误。
+grep -E 'TASK_START|TASK_END|SUMMARY|RUN_ABORTED' results/my-new-run/run.log
+```
+
+根目录全局日志采用追加模式；单题显式输出路径和自动目录防覆盖规则保持原样。
+若旧启动器已将输出重定向到同一 `run.log`，复用原流，避免重复写入。
+历史日志不重写／删除，已启动进程不会热加载修改；新启动的运行完整生效。
+本次未重启已有任务、未修改依赖／上游子模块／评分器，也未调用真实模型 API。
+
+本节最终验证：完整默认回归 **97 passed, 3 skipped**；生成 smoke 和数据集 smoke 两个真实
+Harbor→Docker 检查 **2 passed**。覆盖原始每题日志及最终 JSON、原生／子进程输出捕获、
+运行中立即写入和转发、根日志逐行时间戳、追加写入、无周期日志、异常／取消后的标准流恢复，
+以及已有配置／预算、并发、故障隔离和轨迹导出行为。全部使用离线脚本响应，无真实模型调用。
+
+
+## 2026-11-02：统一命令超时反馈和每题资源统计
+
+所有已实现的执行入口（本地 run_agent、Harbor 单题／数据集、生成 smoke 和 shell 批量）
+使用公共 `common/execution.py`，不按 agent profile、模型名或 provider 特判：
+
+- 命令超时返回 tool observation，包含超时说明和能取得的部分输出，允许模型调整后继续。
+  支持 LocalEnvironment 的 TimeoutExpired 结果、TimeoutError，以及 Harbor 0.22 Docker
+  实际抛出的 `RuntimeError("Command timed out after N seconds")`。
+- 连续第 3 次命令超时才以 `TimeExceeded` 结束，保存第三次超时 observation，Harbor 继续评分已有输出。
+  任一命令完成都会重置连续计数（即使该命令正常返回非零退出码）。
+  单纯返回 124 不足以证明执行超时，不误分类；Docker／API／其他基础设施错误不笼统吞掉。
+- 阈值统一为 3；历史 SWE harness 配置字段保留兼容，但只接受 3。
+  模型 API 请求超时／重试、agent 总时限和 Harbor trial 总时限仍是独立限制，不延迟到三次命令超时。
+- Spreadsheet 工具安装属于环境准备，不计入模型工具调用；正常 bash/view_xlsx/submit 均计数。
+  原始轨迹仍保留完整消息，未修改上游 mini-SWE-agent、依赖或评分器。
+
+公共 `common/task_metrics.py` 汇总实际产物，不调用模型，不假设任务为二值评分：
+
+| 字段 | 口径 |
+|---|---|
+| input_tokens / output_tokens | 模型响应记录的输入／输出 token，包含上下文摘要请求 |
+| cache_tokens | 已报告的缓存输入 token，是 input_tokens 的子集，不重复加到 total_tokens |
+| total_tokens | input_tokens + output_tokens |
+| rounds | 实际保存的 assistant 响应数，含格式错误响应，不把摘要当工具行动轮 |
+| model_calls | agent 的模型调用计数，含摘要调用及失败的逻辑请求；传输重试仍属于同一次逻辑请求 |
+| tool_calls / tool_calls_by_name | 实际尝试执行的工具调用总数／按工具名称计数，含超时、失败和提交 |
+| command_timeouts | 命令超时总次数（区别于连续计数） |
+| agent_elapsed_seconds | agent 循环的单调时钟耗时，含模型等待和工具执行 |
+| tool_elapsed_seconds | 工具执行累计耗时 |
+| elapsed_seconds | 每题启动器耗时；只有 trial 产物时使用 trial 起止时间；本地模式使用 agent 耗时 |
+
+Python 数据集和 shell 批量的 `summary.json.tasks[*].metrics` 保存每题统计，
+根 `summary.json.metrics` 为全部任务累计；单题及生成 smoke 使用 `summary.json.metrics`，
+本地 run_agent 在轨迹文件同目录写 `summary.json`。原有 rewards、passed/failed、故障隔离和日志格式保留。
+每题 `metrics.attempts` 保留各次尝试的统计及来源，不挑最后／最高分；失败任务也收集可得数据。
+
+缺失测量为 null，显式报告的 0 保留为 0。`coverage` 标明各指标覆盖的任务／尝试数量；
+`token_usage_complete` 与 `cache_usage_complete` 标记是否完整，部分数据累计仅表示已观测部分。
+并行任务的累计耗时相加不等于整个批次的实际墙钟时间。ATIF／Harbor result 可作为 token 和时间回退；
+仅有工具调用声明而无法确认执行时，不伪造实际工具次数。不会回写历史实验产物。
+新运行生效，已有进程未重启。本轮使用脚本响应验证，未调用真实模型 API。
+
+本节最终验证：完整默认回归 **109 passed, 5 skipped**；5 个 opt-in 真实 Docker 场景
+分别通过（超时后恢复、第三次超时退出并评分、数据集汇总、普通 smoke、SpreadsheetBench 工具）。
+专项回归还验证了本地实际命令超时后的下一次模型输入、失败任务的部分统计、多次尝试累计、
+摘要 token／调用计数、缓存不重复累加、显式零值与缺失值区分、损坏轨迹容错及 shell 批量字段兼容。
+Python 编译、shell 语法检查通过，上游子模块工作区干净，无上传元数据残留。
+
+
+## 2026-11-02：单任务与数据集入口分工
+
+`run_harbor_task.py` 仅运行 `--task DIR` 指定的一题，移除 `--dataset`、`--workers`、`--dry-run`。
+单题 `--smoke`、模型／预算／三类配置覆盖、原始日志、命令超时反馈和 summary 统计保留。
+`run_benchmark.py --dataset DIR` 统一负责数据集预检、并发派发和汇总；
+`run_benchmark.py --smoke` 保留生成的独立工程检查，与 --dataset 互斥。
+内部调度仍调用 run_harbor_task.py --task，不改变逐题失败隔离、时间戳全局日志或统计。
+原使用单题脚本 --dataset 的命令应改为 run_benchmark.py --dataset，已有进程不重启。
+
+入口分工验证：完整默认回归 **114 passed, 5 skipped**；离线真实 Docker 数据集派发检查
+单独启用后 **1 passed**。单题帮助及参数拒绝检查、benchmark dry-run、配置／预算、逐题隔离、
+日志和统计回归均通过。未调用真实模型 API，未重启已有任务。
+
+
+## 2026-11-02：benchmark 初始化配置快照
+
+`run_benchmark.py --dataset DIR` 在初始化时合并并解析所选 agent/model/prompt/harness、
+模型端点、请求重试／超时、cost policy 和 CLI 预算覆盖，将有效配置保存至
+`<output>/config_snapshot/effective.yaml`，在 batch_config.json 的 config_snapshot 字段记录路径。
+所有子任务统一传入该文件作为 --agent-config，不再传递项目 configs 下的 model/prompt 路径。
+该文件内嵌完整模型与提示词配置，后续编辑或删除原配置不影响本批次。
+
+子任务继承初始化时的环境副本，不重新加载项目 .env；已解析的空模型字段也不回退到其他环境值。
+API key 只保留在子进程环境中，快照使用本批次专用环境变量引用，不写入明文凭证。
+单题生成的 mini_swe.override.yaml 同样保留已解析标记，Harbor agent 不再重新解析项目配置。
+
+不新增指纹锁、哈希比较、配置漂移拒绝或运行锁。已有来源哈希仅延续原有记录用途。
+快照是本批次实际读取的普通配置文件，运行中请勿手动修改它；它不冻结任务数据、代码或模型服务。
+--dry-run 继续仅预览，不创建输出目录或快照。该变更针对 Python benchmark 数据集入口；
+独立单任务和原 shell 批量入口的使用方式保持原样。已有运行不重启，新运行生效。
+
+快照验证：最终完整默认回归 **119 passed, 5 skipped**；真实离线 Docker 数据集派发检查
+单独启用后 **1 passed**，实际任务 run_protocol.json 的全部配置来源均指向本批次快照。
+专项测试覆盖两类 profile、运行中原始配置变更、后续任务一致性、空模型字段不回退、
+子进程不重载 .env、凭证不写入 YAML，以及已有 dry-run 不落盘行为。
+未调用真实模型 API，未重启已有运行，未修改依赖／上游子模块／任务数据。
+
+
+## 2026-11-02：mini_swe 的 bash-only SWE 对照
+
+configs/agents/mini_swe.yaml 改为 spreadsheetbench_swe harness 的 bash-only 消融配置。
+agent/environment 预算和历史／摘要设置复制当前 spreadsheetbench_swe.yaml：50 次逻辑模型调用、
+cost_limit=0、3600 秒总时限、120 秒命令时限、最近三次观测、80% 阈值压缩等保持一致。
+唯一新增选择为 harness.tools: bash_only；完整配置未声明该字段时仍提供原三种工具。
+
+bash-only 仅向模型注册 bash，不注册 view_xlsx/submit，不安装对应脚本，不把这些工具 schema
+计入上下文 token 估算；解析器也拒绝这些额外工具调用。保留相同上游循环、观测格式、上下文压缩、
+全局三次连续命令超时规则、Harbor 评分、日志、统计及 benchmark 初始化快照。
+
+配套 configs/prompts/mini_swe.yaml 从 SWE 提示词复制：删除 Tools 介绍，移除 view_xlsx 命令示例，
+改为自行用 Python 检查工作簿；提交改为独立 bash 命令 printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n'。
+任务指令／工作簿路径／环境／格式约束及其余观测模板保留。自动随 bash-only harness 选择该提示词。
+原普通提示词保存在 configs/prompts/mini_swe_plain.yaml，供无 SWE harness 的配置（如 mini_swe_harbor）
+继续默认使用，避免向普通任务渲染缺失的工作簿变量。
+
+```bash
+.venv/bin/python scripts/run_benchmark.py --dataset datasets/spreadsheetbench-v2 \
+  --agent-config configs/agents/mini_swe.yaml \
+  --model-config configs/models/spreadsheetbench_qwen38-27b.yaml
+# 对照完整工具组时，只替换 agent 为 spreadsheetbench_swe.yaml；两侧使用相同模型配置和数据。
+```
+
+和完整 SWE 一样，真实任务需要可解析的工作簿路径，并显式选择含 max_input_tokens/max_output_tokens
+的模型配置；不改写用户现有模型档案。两侧的 CLI 覆盖也应一致。
+通用非工作簿 --smoke 为基础循环检查，仍可使用原 SmokeModel，不作为 SWE 消融功能或模型能力证据；
+工作簿 --smoke 则使用 bash 检查／复制／验证／提交，验证工程路径，复制输入的分数不代表解题能力。
+本次不启动真实模型评测、不重启已有进程，也不改写历史结果。
+
+bash-only 最终验证：完整默认回归 **122 passed, 6 skipped**；单独启用的 bash-only 与完整 SWE
+工作簿 Docker 检查 **2 passed**，默认通用 smoke 与普通数据集 Docker 检查 **2 passed**。
+API schema／解析器／token 计数仅使用 bash、无辅助脚本安装、提交标记、工作簿 artifact、预算／提示词
+对齐及原有配置快照等检查通过。297 题 bash-only dry-run 通过，未产生运行目录或调用模型。
+上游子模块保持干净，依赖及模型配置未更改，无上传元数据残留。
+
+## 2026-11-03：harness 模块化（P0–P2）与 micro harness
+
+依据 docs/architecture/harness_modularization.md 实施 P0–P2；文档 §7 记录实施时的取舍。
+
+- 契约 `agents/base.py`（仅标准库）：ExitStatus、StopDecision、能力词表、HarnessManifest、
+  Executor／Ledger／HarnessAdapter 协议。`agents/registry.py` 以懒加载字符串注册 harness 与扩展；
+  三个 Python 入口、数据集分发、shell runner 只经注册表选择 adapter 与 Harbor agent 类。
+- 配置：一个 agent YAML = `harness: {name: mini_swe|micro}` + 有序 `extensions` 列表。配置期能力校验，
+  不满足即报错并列出缺失能力；`--dataset --dry-run`、`run_protocol.json`、Harbor metadata 均记录 composition。
+  旧写法 `harness.name: spreadsheetbench_swe`（含已有快照）按 mini_swe + 同名扩展读取。
+  `configs/agents/` 中原三个文件已改写为新格式，内容等价。
+- 中立模块池：`common/llm.py`（模型配置解析、重试、ChatTransport）、`common/execution.py`
+  （三连续超时发出 StopDecision，语义不变）、`tools/`（函数调用解析、SpreadsheetBench 工具／观测／安装）、
+  `optimizations/context_management.py`（ContextPipeline）、`optimizations/spreadsheetbench.py`（扩展 manifest）。
+  这些模块不 import minisweagent 或任何 harness 包，由测试强制。
+- mini_swe：允许覆盖 `DefaultAgent` 除 `run()` 外的钩子（用户授权）；唯一的“中立 → 上游”翻译层在
+  `agents/mini_swe/environment.py`。summary 调用改经 Ledger 端口占用 agent 预算。产物语义不变：
+  与改造前基线 smoke 产物结构比对，仅新增 composition 等字段，环境类名的溯源值变化。
+- micro（`agents/micro/`）：query → parse → execute → check → observe 循环约 130 行，全 socket，
+  绑定同一批中立模块。配置 `micro.yaml`（plain）、`micro_spreadsheetbench.yaml`（bash-only SWE）。
+- 产物：两个 harness 都输出 native chat 轨迹、ATIF `trajectory.json` 与 `agent/metrics.json`。
+  指标读取顺序为 metrics.json → 任意 `agent/*.trajectory.json` → ATIF → result context，历史结果仍可读取。
+
+```bash
+.venv/bin/python scripts/run_benchmark.py --smoke --agent-config configs/agents/micro.yaml
+.venv/bin/python scripts/run_benchmark.py --dataset datasets/spreadsheetbench-v2 \
+  --agent-config configs/agents/micro_spreadsheetbench.yaml \
+  --model-config configs/models/spreadsheetbench_qwen38-27b.yaml
+```
+
+验证结果：默认回归 **140 passed, 6 skipped**；`RUN_DOCKER_TESTS=1` 全量 **146 passed**。
+另外，mini 与 micro 的 Harbor Docker smoke 均 passed；micro bash-only SWE 工作簿 Docker 任务无异常，
+verifier 已评分，workbook artifact 已导出（scripted 复制，分数不代表能力）。
+新增 parity 测试（`tests/unit/test_module_parity.py`）比对两个 harness 的以下行为：
+消息序列、指标、上下文请求哈希、summary 用量、压缩事件、超时策略、预算退出原因。
+未包含的内容：environments 选择轴、数据集特征匹配、compare_results（P3）。
+本次未调用真实模型；上游子模块与依赖锁均未改动。
+
+
+## 2026-11-04：原生 SpreadsheetBench-v2 数据准备
+
+将本地 adapter 整合至 benchmark 数据准备层，新增 `scripts/prepare_spreadsheetbench.py`
+和 `scripts/build_spreadsheetbench_image.py`。前者必须显式指定 `--dataset-root` / `--output-dir`，
+保留筛选、覆盖保护与镜像选项；后者以 `--tasks-dir` 读取清单构建一次共享镜像。
+代码仅依赖标准库，不注册 agent harness，不维护独立安装包。
+模板及 evaluator/helper 快照随项目 wheel 打包，原始资源哈希及迁移来源单独保留。
+现有 docker 构建副本、297 题、配置、依赖、上游子模块和历史结果均保留。
+
+用法、资源职责、评分边界及测试说明见
+[数据准备文档](docs/data_preparation/spreadsheetbench_v2.md)。
+全量重生成结果与现有 297 题（忽略 Finder .DS_Store 与 Python 缓存）逐文件哈希一致，
+conversion manifest 完全一致；24 个 Visualization 排除项、共享镜像标签及三项 rewards 不变。
+固定 Harbor 0.22.0 解析全部任务成功；mini_swe / micro 的 297 题 dry-run 通过且无运行输出落盘。
+项目 wheel 离线构建成功，隔离解包后使用 `-I -S` 仍能读取完整资源并转换真实任务。
+详细验证证据位于 `results/adapter-migration-20261104/`。
+
+
+迁移最终验证：默认回归 **154 passed, 13 skipped**；新增真实 Docker 专项 **7 passed**
+（四类 Oracle 均 reward=1、nop reward=0、mini_swe / micro 脚本模型工作簿检查通过）。
+双 harness 轨迹导出成功。`uv lock --check --offline`、`uv pip check` 均通过。
+迁移前记录的 6,276 个既有文件哈希全部保持一致，上游子模块工作区干净。
+全量转换临时目录验证后已删除，保留 conversion manifest、逐文件哈希、对比结果及测试日志；
+代表性任务和 Docker job 证据保留。本次验证创建的容器/网络均由 Harbor 清理，未清理历史容器。
+以上均为工程检查，未调用真实模型 API、未重启或修改现有实验。
+
+
+## 2026-11-04：max_output_tokens 对全部 provider 生效
+
+实验中观察到模型输出超过 4000 token 上限。审查确认：模型配置里的
+`model.max_output_tokens` 之前只在 `anthropic/` 前缀模型上下发（复刻源 SWE-agent 的
+provider 相关行为，见 baseline 文档），对 `openai/` 兼容端点（含默认
+`local_qwen38-27b.yaml`）从未进入请求，属于无效配置；plain mini 路径则完全不传递该字段。
+
+本次修改：`ChatTransport.request`、`SpreadsheetModel._request` 与 plain mini 的
+`CredentialSafeLitellmModel._request` 对所有 provider 以 `setdefault` 下发
+`max_tokens`（summary 等显式 token 上限优先）；micro 与 mini 的 plain 路径均从所选
+模型配置读取该值。未声明该字段的配置（如 `remote.yaml`）仍不下发上限。
+docs/baselines/spreadsheetbench_swe.md 已同步更新并标注变更日期。
+
+验证：单元测试 120 passed, 1 skipped（新增 ChatTransport 双 provider、plain mini
+cap 测试及两处主调用断言）；`run_agent.py --smoke` 离线冒烟通过。未调用真实模型，
+依赖锁、上游子模块与既有数据集均未改动。此后新运行的输出上限以请求中实际下发的
+`max_tokens` 为准，与此前"仅元数据"的运行对比时需按协议计入该条件变化。
+
+
+## 2026-11-04：显式模型采样默认值
+
+所有 `configs/models/*.yaml` 显式设置 `model.temperature: 0`、`model.top_p: 1`。
+公共配置组合对旧配置中缺失的字段也补同样默认值，保留显式0，允许按模型档案覆盖。
+temperature接受[0, 2]、top_p接受[0, 1]内有限数值；null、布尔值及非数值会在配置加载时报错。
+两个参数经mini-SWE和micro的plain、bash-only SWE、三工具SWE路径传入实际请求，
+上下文摘要请求沿用同样采样配置，并记录到模型model_kwargs及有效配置快照。
+这是新运行的请求条件变化；不热更新已有批次、进程或历史结果。
+
+Sampling validation: 67 targeted tests passed; full default suite: 178 passed, 13 skipped.
+All model calls in these checks were mocked/scripted; no real model API was called.
+The upstream mini-SWE-agent worktree remains clean; existing runs were not restarted.
+
+
+## 2026-11-04：首次版本提交前审查
+
+修复Harbor单题入口生成mini_swe.override.yaml时遗漏temperature/top_p的问题，
+保留自定义值（包括Python批量入口传入的有效快照），不再意外回退0/1。
+启动器回归测试先复现0.4回退为0，再验证修复后的参数保留。
+
+版本库包含源码、配置、测试、mini-dataset样例、构建资源和uv.lock，以及固定的上游子模块。
+大型生成目录datasets/Debugging与datasets/spreadsheetbench-v2、运行结果、虚拟环境和本地凭证不纳入Git；
+服务器现有文件保持原样。完整任务可由数据准备脚本从显式指定的原始数据重新生成。
+模型预算仍受task.toml的Harbor外层agent超时约束；仅调整agent内部wall_time不会自动扩大任务外层限制。
+
+Initial review validation: 178 passed, 13 skipped; focused launcher/sampling/snapshot tests: 30 passed.
+Python syntax, offline dependency lock and installed dependency consistency checks passed.
+No real model API calls or opt-in Docker checks were performed for this review.

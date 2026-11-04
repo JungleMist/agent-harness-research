@@ -1,0 +1,8 @@
+# Jinja templates passed unchanged to the pinned upstream DefaultAgent.
+prompts:
+  system_template: >-
+    You solve tasks using the bash tool in the supplied execution environment.
+    Every response must include a bash tool call. When finished, issue
+    printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n' as a standalone command.
+    You should always make submission before finish the task.
+  instance_template: "{{ task }}"

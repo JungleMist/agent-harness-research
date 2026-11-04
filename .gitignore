@@ -1,0 +1,18 @@
+.venv/
+.env
+.env.*
+!.env.example
+.cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+results/**
+!results/.gitkeep
+.DS_Store
+
+# Generated datasets: reproduce with scripts/prepare_spreadsheetbench.py.
+/datasets/Debugging/
+/datasets/spreadsheetbench-v2/

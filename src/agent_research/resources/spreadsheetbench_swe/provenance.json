@@ -1,0 +1,27 @@
+{
+  "source_repository": "/home/sujunhang/excel_benchmark/SpreadsheetBench-2",
+  "source_commit": "418dc0100494a8d0c89f70b9820f6b949f2ac746",
+  "source_files": {
+    "config/spreadsheet.yaml": "97ab309de2d3fca05100a70a02196027ffda2137844aede59678ca7112bd30d6",
+    "config/spreadsheet_compact.yaml": "9c74ad9e0b805f10ab854fa7a23a8a21b28f928d49707920a5ac508004fbb2b7",
+    "sweagent/agent/context_compaction.py": "6c6d9ba1fa768e6da2c147f4d6342765312cceb7d5c585d41d1263dfcf76766c",
+    "sweagent/agent/history_processors.py": "8e3621a9b7d94761d184c57dc2ab1028f7eb04b01fdfcbe8ba122977d19e477a",
+    "tools/view_xlsx/config.yaml": "8f327a1a083abf50096e2611bba5fa3c0f594084179455a5c18bd93639bbe546",
+    "tools/view_xlsx/bin/view_xlsx": "0a9205693057cd8e9e6ca8b14e3cfd7065b33576b15e805f0e21ad9b2df58f33",
+    "tools/submit/config.yaml": "c9ef9dbcd2bb44e28f0aab14c17d761f26de871b0f87b759040dfd608f6333ed",
+    "tools/submit/bin/submit": "6a8e30f834ffe504962118b2fa1757ae52a2015181d19949520df651c52e3f0a",
+    "sweagent/tools/commands.py": "d4575d9c5c045dd24165ab74ccd39a64a64c00b4f0d99ea28b5e71fd31f3b88c",
+    "sweagent/agent/models.py": "4ec94cbf3de1d9c6c177ff7a68e0b24a65d96510a734d966c4558d51c49956b7",
+    "sweagent/agent/agents.py": "a44ece8df4abefd3c203ab6793e1c441b9c018a5da3a969fd57edf25d2c15a8c",
+    "sweagent/tools/parsing.py": "ea3f35440f2beac1f195541253f2e0af35cca14d3d9a532a3c7d49798b2e98c7",
+    "sweagent/run/run_single.py": "5f884387ee20918426311d631ea8ba556a33e61d30261f2ecd16f96e5a45552f",
+    "config/spreadsheet_qwen38-27b.yaml": "b75113093012f57ed8fd7a4ff516a3dd8aa8e83ea60ff32b85827af018bf5537"
+  },
+  "baseline": "spreadsheet.yaml + spreadsheet_compact.yaml",
+  "adaptations": [
+    "Mini submission marker replaces SWE-agent marker",
+    "Prompt tool-count typo four corrected to three",
+    "Tool execution uses the mini environment bridge, not SWE-ReX persistent shell",
+    "Only model-facing history is processed; raw mini messages remain intact"
+  ]
+}

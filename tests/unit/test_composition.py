@@ -1,0 +1,143 @@
+"""Registry, config-time capability checks, legacy reading and dependency direction."""
+import asyncio
+import json
+from pathlib import Path
+import re
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from agent_research.agents.base import ExitStatus, StopDecision
+from agent_research.agents.registry import harness_manifest, load_adapter
+from agent_research.common.composition import check_composition
+from agent_research.common.config import compose_config
+from agent_research.common.paths import ROOT
+from agent_research.common.smoke import SMOKE_TASK
+from agent_research.common.task_metrics import collect_task_metrics
+from agent_research.optimizations import spreadsheetbench
+from agent_research.optimizations.base import ModuleManifest
+
+SRC = ROOT / "src/agent_research"
+
+
+def agent_yaml(tmp_path, **sections):
+    path = tmp_path / "agent.yaml"
+    path.write_text(yaml.safe_dump({"agent": {"step_limit": 3}, "environment": {"timeout": 5}, **sections}))
+    return path
+
+
+def test_mini_rejects_a_module_it_cannot_host(tmp_path, monkeypatch):
+    needs_loop = ModuleManifest(name="spreadsheetbench_swe", requires=frozenset({"loop.control", "context.prepare"}), layer="semantic")
+    monkeypatch.setattr(spreadsheetbench, "MANIFEST", needs_loop)
+    path = agent_yaml(tmp_path, harness={"name": "mini_swe"}, extensions=[{"name": "spreadsheetbench_swe"}])
+    with pytest.raises(ValueError, match=r"Harness 'mini_swe' cannot run this composition: extension 'spreadsheetbench_swe' requires loop.control"):
+        compose_config(path)
+    micro = agent_yaml(tmp_path, harness={"name": "micro"}, extensions=[{"name": "spreadsheetbench_swe"}])
+    assert compose_config(micro)[0]["harness"] == {"name": "micro"}
+
+
+@pytest.mark.parametrize(("sections", "match"), [
+    ({"harness": {"name": "openhands"}}, "Unknown harness 'openhands'"),
+    ({"extensions": [{"name": "nope"}]}, "Unknown extension 'nope'"),
+    ({"extensions": [{"name": "spreadsheetbench_swe"}, {"name": "spreadsheetbench_swe"}]}, "only once"),
+])
+def test_unknown_or_repeated_selection_is_a_config_error(tmp_path, sections, match):
+    with pytest.raises(ValueError, match=match):
+        compose_config(agent_yaml(tmp_path, **sections))
+
+
+def test_legacy_profiles_and_snapshots_read_as_mini_plus_extension(tmp_path):
+    legacy = agent_yaml(tmp_path, harness={"name": "spreadsheetbench_swe", "tools": "bash_only"})
+    config, sources = compose_config(legacy)
+    assert config["harness"] == {"name": "mini_swe"}
+    assert config["extensions"] == [{"name": "spreadsheetbench_swe", "tools": "bash_only"}]
+    assert sources["prompts"]["path"].endswith("/mini_swe.yaml")
+    plain, _ = compose_config(agent_yaml(tmp_path))
+    assert (plain["harness"], plain["extensions"]) == ({"name": "mini_swe"}, [])
+    # A normalized effective snapshot loads back to the same composition.
+    snapshot = tmp_path / "snapshot.yaml"
+    snapshot.write_text(yaml.safe_dump(config))
+    assert compose_config(snapshot)[0]["extensions"] == config["extensions"]
+
+
+def test_report_lists_harness_capabilities_and_extension_requirements():
+    report = check_composition(compose_config(ROOT / "configs/agents/micro_spreadsheetbench.yaml")[0])
+    assert report["harness"] == "micro" and "loop.control" in report["provides"]
+    assert report["extensions"][0]["name"] == "spreadsheetbench_swe"
+    assert "loop.control" not in harness_manifest("mini_swe").provides
+
+
+def test_stop_decision_is_gradable_only():
+    assert ExitStatus.parse("RepeatedFormatError") is ExitStatus.OTHER
+    assert ExitStatus.parse("Other") is ExitStatus.OTHER
+    with pytest.raises(ValueError):
+        StopDecision(ExitStatus.OTHER)
+
+
+def test_harness_written_metrics_file_is_the_first_source(tmp_path):
+    trial = tmp_path / "jobs/job/task__a/agent"
+    trial.mkdir(parents=True)
+    (trial / "metrics.json").write_text(json.dumps({"input_tokens": 5, "output_tokens": 2, "rounds": 1, "model_calls": 2,
+        "tool_calls": 1, "tool_calls_by_name": {"bash": 1}, "token_usage_complete": True}))
+    (trial / "micro.trajectory.json").write_text(json.dumps({"messages": [], "info": {}}))
+    (trial / "trajectory.json").write_text(json.dumps({"steps": [], "final_metrics": {"total_prompt_tokens": 99}}))
+    metrics = collect_task_metrics(tmp_path)
+    assert (metrics["input_tokens"], metrics["total_tokens"], metrics["model_calls"]) == (5, 7, 2)
+    assert metrics["attempts"][0]["metrics"]["source"] == "metrics"
+    (trial / "metrics.json").unlink()
+    # Without it, any harness's native chat trajectory is read before ATIF.
+    assert collect_task_metrics(tmp_path)["attempts"][0]["metrics"]["source"] == "native"
+
+
+def test_micro_runs_through_the_shared_harbor_agent(tmp_path):
+    from agent_research.benchmarks.harbor_agent import ResearchMicroAgent
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.trajectories import Trajectory
+
+    class Environment:
+        async def exec(self, command, cwd=None, timeout_sec=None):
+            if command == "test -d /workspace":
+                return SimpleNamespace(stdout="", stderr="", return_code=0)
+            process = await asyncio.create_subprocess_shell(command, cwd=tmp_path,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout, stderr = await process.communicate()
+            return SimpleNamespace(stdout=stdout.decode(), stderr=stderr.decode(), return_code=process.returncode)
+
+    async def run():
+        agent = ResearchMicroAgent(logs_dir=tmp_path / "logs", smoke=True)
+        context = AgentContext()
+        await agent.setup(Environment())
+        await agent.run(SMOKE_TASK, Environment(), context)
+        return context
+    context = asyncio.run(run())
+    assert (tmp_path / "smoke.txt").read_text() == "harbor-mini-ok\n"
+    assert context.metadata["exit_status"] == "Submitted" and context.metadata["composition"]["harness"] == "micro"
+    atif = Trajectory.model_validate_json((tmp_path / "logs/trajectory.json").read_text())
+    assert atif.agent.name == "micro" and len(atif.steps) > 0
+    assert json.loads((tmp_path / "logs/metrics.json").read_text())["tool_calls_by_name"] == {"bash": 3}
+    with pytest.raises(ValueError, match="selects harness 'mini_swe'"):
+        ResearchMicroAgent(logs_dir=tmp_path / "other", smoke=True,
+                           config_path=str(ROOT / "configs/agents/mini_swe_harbor.yaml"))
+
+
+def test_registry_dispatch_selects_the_configured_harness():
+    assert type(load_adapter(ROOT / "configs/agents/micro.yaml")).__name__ == "MicroAdapter"
+    assert type(load_adapter(ROOT / "configs/agents/mini_swe.yaml")).__name__ == "MiniSweAdapter"
+
+
+def imports(path: Path) -> str:
+    return "\n".join(line for line in path.read_text().splitlines() if re.match(r"\s*(from|import) ", line))
+
+
+def test_dependency_direction():
+    neutral = [SRC / "agents/base.py", SRC / "agents/registry.py", *(SRC / "common").glob("*.py"),
+               *(SRC / "optimizations").glob("*.py"), *(SRC / "tools").glob("*.py"), *(SRC / "benchmarks").glob("*.py")]
+    for path in neutral:
+        text = imports(path)
+        assert "minisweagent" not in text, path
+        assert "agents.mini_swe" not in text and "agents.micro" not in text, path
+    assert "agent_research" not in imports(SRC / "agents/base.py").replace("from __future__", "")
+    for own, other in (("micro", "mini_swe"), ("mini_swe", "micro")):
+        for path in (SRC / "agents" / own).glob("*.py"):
+            assert f"agents.{other}" not in path.read_text() and "minisweagent" not in (path.read_text() if own == "micro" else ""), path

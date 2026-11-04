@@ -1,0 +1,14 @@
+# Environment-based profile: set AGENT_MODEL, OPENAI_BASE_URL and OPENAI_API_KEY.
+# Explicit nonempty YAML values take precedence over environment/.env.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/Qwen/Qwen3.8-27B
+  base_url: ${FEATHERLESS_BASE_URL}
+  api_key: ${FEATHERLESS_API_KEY}
+  cost_tracking: ignore_errors
+  request_timeout: 300
+  retry:
+    retries: 20
+    min_wait: 10
+    max_wait: 120

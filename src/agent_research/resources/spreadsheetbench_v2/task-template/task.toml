@@ -1,0 +1,23 @@
+schema_version = "1.0"
+
+[task]
+name = "spreadsheetbench-v2/@NAME@"
+authors = [{ name = "SpreadsheetBench-2 (RUCKBReasoning)" }]
+keywords = ["spreadsheet", "excel", "spreadsheetbench-v2"]
+
+[metadata]
+category = "@CATEGORY@"
+source_id = "@ID@"
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 600.0
+
+[environment]
+docker_image = "@DOCKER_IMAGE@"
+build_timeout_sec = 1800.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240

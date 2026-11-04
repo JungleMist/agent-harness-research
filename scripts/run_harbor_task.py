@@ -1,0 +1,140 @@
+"""Run exactly one Harbor task with the harness selected by the agent config."""
+import argparse
+import asyncio
+import json
+import hashlib
+import importlib.metadata
+import uuid
+import os
+import time
+from pathlib import Path
+
+import yaml
+from agent_research.agents.registry import harbor_agent_import_path, load_adapter
+from agent_research.common.composition import check_composition, composition_sources
+from agent_research.common.config import add_config_arguments, DEFAULT_HARBOR_AGENT_CONFIG
+from agent_research.common.paths import ROOT
+from agent_research.common.output import create_output_directory, agent_label, OUTPUT_PATTERN, SMOKE_MODEL
+from agent_research.common.run_logging import raw_run
+from agent_research.common.task_metrics import collect_task_metrics
+from dotenv import load_dotenv
+from harbor.job import Job
+from harbor.models.job.config import JobConfig
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
+
+
+GENERIC_SOURCES = (
+    "scripts/run_harbor_task.py", "src/agent_research/agents/base.py", "src/agent_research/agents/registry.py",
+    "src/agent_research/benchmarks/harbor_agent.py", "src/agent_research/benchmarks/harbor_executor.py",
+    "src/agent_research/common/config.py", "src/agent_research/common/composition.py",
+    "src/agent_research/common/llm.py", "src/agent_research/common/run_logging.py",
+    "src/agent_research/common/execution.py", "src/agent_research/common/task_metrics.py",
+    "src/agent_research/prompts/__init__.py",
+)
+
+
+def sha256(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+async def run(task: Path, output: Path | None, model: str, steps: int | None, wall: int | None,
+              command_timeout: int | None = None, smoke: bool = False, *,
+              agent_config: Path | None = None, model_config: Path | None = None,
+              prompt_config: Path | None = None):
+    adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
+    config = adapter.config
+    manifest = adapter.manifest
+    steps = config["agent"].get("step_limit", 30) if steps is None else steps
+    wall = config["agent"].get("wall_time_limit_seconds", 1200) if wall is None else wall
+    command_timeout = config["environment"].get("timeout", 60) if command_timeout is None else command_timeout
+    resolved = adapter.resolve_model_config(model) if not smoke else {"name": SMOKE_MODEL, "base_url": None, "api_key": None}
+    model = resolved["name"]
+    output = create_output_directory(output, dataset=task.expanduser().resolve().parent.name,
+                                     agent=agent_label(adapter.config_sources), model=model)
+    started = time.monotonic()
+    async with raw_run(output) as log:
+        key_env = "MSWEA_RUN_KEY_" + uuid.uuid4().hex
+        config["model"] = {"resolved": True, "name": model, "base_url": resolved["base_url"],
+                           "api_key": "${" + key_env + "}" if resolved["api_key"] else None,
+                           "cost_tracking": adapter.resolve_cost_tracking(resolved["base_url"]),
+                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p"}},
+                           **adapter.resolve_request_config()}
+        config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall)
+        config["environment"]["timeout"] = command_timeout
+        # Historical file name; the snapshot may select any registered harness.
+        config_path = output / "mini_swe.override.yaml"
+        config_path.write_text(yaml.safe_dump(config))
+        job_config = JobConfig(
+            job_name="task-" + uuid.uuid4().hex[:8], jobs_dir=output / "jobs", quiet=True,
+            agents=[AgentConfig(import_path=harbor_agent_import_path(manifest.name),
+                                model_name=model, kwargs={"config_path": str(config_path), "smoke": smoke})],
+            tasks=[TaskConfig(path=task.resolve())], environment=EnvironmentConfig(type="docker", delete=True),
+            # Dataset-specific mount kept until environment profiles exist (P3).
+            artifacts=[{"source": "/mnt/spreadsheet_output", "destination": "workbooks"}],
+        )
+        # `harness` keeps its historical label: the first extension, else the Harbor agent name.
+        label = config["extensions"][0]["name"] if config["extensions"] else manifest.harbor_agent_name
+        record = {"output_dir": str(output), "task": task.name, "model": model, "harness": label,
+                  "composition": check_composition(config),
+                  "steps": steps, "wall_time": wall, "command_timeout": command_timeout,
+                  "model_request": adapter.resolve_request_config(),
+                  "config_sources": adapter.config_sources,
+                  "engineering_smoke": smoke, "agent_config_sha256": sha256(config_path),
+                  "run_status": "running",
+                  "harness_source_sha256": {path: sha256(ROOT / path) for path in GENERIC_SOURCES + composition_sources(config)},
+                  "versions": {name: importlib.metadata.version(name) for name in ("harbor", "mini-swe-agent", "litellm")}
+                              | {manifest.name: manifest.version}}
+        (output / "run_protocol.json").write_text(json.dumps(record, indent=2) + "\n")
+        try:
+            if resolved["api_key"]:
+                os.environ[key_env] = resolved["api_key"]
+            job = await Job.create(job_config)
+            result = await job.run()
+        except BaseException as error:
+            record["run_status"] = "cancelled" if isinstance(error, asyncio.CancelledError) else "error"
+            record["error_type"] = type(error).__name__
+            (output / "run_protocol.json").write_text(json.dumps(record, indent=2) + "\n")
+            raise
+        finally:
+            os.environ.pop(key_env, None)
+            metrics = collect_task_metrics(output, elapsed_seconds=time.monotonic() - started)
+            task_summary = {"output_dir": str(output), "task": task.name, "engineering_smoke": smoke,
+                            "run_status": record["run_status"], "metrics": metrics}
+            (output / "summary.json").write_text(json.dumps(task_summary, indent=2) + "\n")
+        record["run_status"] = "completed"
+        task_summary["run_status"] = "completed"
+        (output / "summary.json").write_text(json.dumps(task_summary, indent=2) + "\n")
+        (output / "run_protocol.json").write_text(json.dumps(record, indent=2) + "\n")
+        summary = [{"trial": t.trial_name, "exception": t.exception_info.exception_message if t.exception_info else None,
+                 "rewards": t.verifier_result.rewards if t.verifier_result else None}
+                for t in result.trial_results]
+        if log is not None:
+            log.save_result(summary)
+        return summary
+
+
+def main():
+    if os.environ.get("AGENT_RESEARCH_BATCH_SNAPSHOT") != "1":
+        load_dotenv(ROOT / ".env")
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--task", type=Path, required=True, help="One Harbor task directory")
+    p.add_argument("--output", type=Path, help="Output directory (default: " + OUTPUT_PATTERN + ")")
+    p.add_argument("--model", help="Override YAML model.name")
+    p.add_argument("--steps", type=int, help="Override selected agent config")
+    p.add_argument("--wall-time", type=int, help="Override selected agent config")
+    p.add_argument("--command-timeout", type=int, help="Override selected agent config")
+    p.add_argument("--smoke", action="store_true", help="Offline engineering check; not a model result")
+    add_config_arguments(p, default_agent_config=DEFAULT_HARBOR_AGENT_CONFIG)
+    a = p.parse_args()
+    try:
+        result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
+                                 agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config))
+    except (OSError, ValueError) as error:
+        p.error(str(error))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,135 @@
+# SpreadsheetBench SWE-agent feature baseline on mini-SWE-agent
+
+This is an opt-in harness-feature reproduction, not a claim of identical trajectories,
+model scores, historical dataset preprocessing, or total SWE-agent behavior.
+The ordinary mini profiles keep using the upstream DefaultAgent unchanged.
+The new profile subclasses its documented `query` hook and implements the model/environment
+interfaces; upstream `run`, `step`, format-error handling, saves and the third-party checkout are untouched.
+
+Source: `/home/sujunhang/excel_benchmark/SpreadsheetBench-2`, commit
+`418dc0100494a8d0c89f70b9820f6b949f2ac746`, specifically `spreadsheet.yaml` plus
+`spreadsheet_compact.yaml`. Relevant source file hashes and adaptations are shipped in
+`src/agent_research/resources/spreadsheetbench_swe/provenance.json`. The viewer and context
+algorithm are adapted under the accompanying SWE-agent MIT license. These hashes record
+provenance and never lock execution.
+
+## Select the baseline
+
+From `/home/sujunhang/agent-harness-research`:
+
+```bash
+.venv/bin/python scripts/run_harbor_task.py \
+  --task datasets/mini-dataset/debugging-01-02 --output results/ssb-swe-baseline \
+  --agent-config configs/agents/spreadsheetbench_swe.yaml \
+  --model-config configs/models/spreadsheetbench_qwen38-27b.yaml \
+  --prompt-config configs/prompts/spreadsheetbench_swe.yaml
+
+scripts/run_spreadsheetbench_full.sh --dataset datasets/spreadsheetbench-v2 \
+  --output results/ssb-swe-full --workers 4 \
+  --agent-config configs/agents/spreadsheetbench_swe.yaml \
+  --model-config configs/models/spreadsheetbench_qwen38-27b.yaml \
+  --prompt-config configs/prompts/spreadsheetbench_swe.yaml
+```
+
+Add `--dry-run` to the batch command to inspect settings without inference. Add `--smoke`
+to the single-task command to run a scripted engineering check: it inspects and copies the
+input, then submits. It does **not** solve the task and its reward is not a model score.
+The plain `run_benchmark.py --smoke` task has no workbook and is for the plain mini profile;
+use the converted spreadsheet task above for this baseline's tool smoke.
+
+The baseline auto-selects its source prompt profile if `--prompt-config` is omitted.
+A custom prompt profile must include the observation templates required by this harness.
+Keep model transport/credentials separate. The selected model must declare positive
+`max_input_tokens` and `max_output_tokens`. The provided 32000/4000 values reproduce source
+configuration metadata; they do not probe the endpoint's actual capacity. Unlike source
+SWE-agent, which set the main-call `max_tokens` cap only for `anthropic/` models and left
+OpenAI-compatible calls to the endpoint's output policy, the declared `max_output_tokens`
+is sent as `max_tokens` on every main call regardless of provider (2026-11-04 change; before
+that, OpenAI-compatible main calls were uncapped). Summary calls always set their own token cap.
+
+## Reproduced features
+
+| Feature | Source behavior and mini implementation |
+|---|---|
+| Tools | Existing `bash` plus the two added bundle tools, `view_xlsx` and `submit`; three separate function schemas, exactly one call per response. The source prompt's “four tools” typo is corrected to “three”. |
+| Workbook reader | Licensed original `view_xlsx` script; list visible sheets, show raw formulas/values, optional sheet and row bounds, preserve its name-matching and default behaviors. |
+| Submission | No-argument `submit`; mini's successful-return/first-line submission marker replaces SWE-agent's marker. Existing artifacts are still scored by Harbor. |
+| Prompt injection | Source system/task/workflow prompts; `instruction`, `spreadsheet_path`, `output_path` derive only from task-visible `instruction.md` text, never verifier config or golden files. |
+| Observations | Source empty-output warning and 10000-character head/tail truncation. Complete execution output remains in each tool message's `extra.raw_output`. |
+| Timeouts | Configured command timeout, warning feedback, reset after a completed command, exit after three consecutive timeouts; maps to mini `TimeExceeded` so Harbor can grade existing output. |
+| History | Source LastNObservations with n=3/polling=1, retaining its first-observation exemption and keep/remove tags. Only the outgoing context changes. |
+| Compaction | Stateful source algorithm: trigger at 80% of declared model input tokens, retain 3 recent completed steps, summaries up to 1200 tokens, 12000-token chunking, prior-memory updates. |
+| Emergency | Source pair-preserving eviction and observation/reasoning elision, once after API context rejection; fixed system/task context is retained or the run exits. |
+| Summary API | Same model/endpoint, no tools/tool_choice, normal credential-safe timeout/retry/deadline handling. Calls, tokens and cost are included in total usage. |
+
+The summary preserves workbook paths, sheet/cell coordinates, formulas, edits, verification,
+remaining work and uncertainty, and treats tool output as data. Failed summaries explicitly
+mark omitted earlier steps, as in source. Budget/deadline exits are not converted into successful
+summaries. The default 50 model-call budget includes summary requests, so it can yield fewer
+than 50 tool actions. Costs of unknown-price models remain unavailable rather than “free”.
+
+## Modules and evidence
+
+- `agents/mini_swe/extensions.py`: opt-in agent/model and deterministic smoke.
+- `agents/mini_swe/spreadsheet_tools.py`: schemas, parser and environment dispatch; common/execution.py supplies the global timeout policy.
+- `prompts/spreadsheetbench.py`: task-visible template variables.
+- `optimizations/context_management.py`: adapted source compactor and history filter.
+- `resources/spreadsheetbench_swe/`: viewer, license, source provenance.
+
+Native trajectories retain raw messages, full tool output, summary usage, context events,
+model-facing request hashes/token estimates/covered-step counts and memory snapshots.
+Harbor/ATIF totals include summary requests without pretending those requests were tool steps.
+The existing per-task trajectory exporter preserves this data.
+
+Environment helpers are installed into a unique task-local temporary directory, without pip,
+image rebuilds or host-global commands. The execution image must already provide Python3 and
+openpyxl (the existing SpreadsheetBench Harbor image does). Local mode needs them in its chosen
+execution environment too. The mini backend still uses isolated command subprocesses, not the
+persistent SWE-ReX shell: shell `cd`/exports do not persist between independent tool calls.
+Native mini format-error retry and cancellation handling also remain framework-specific.
+These differences and the Harbor conversion/scorer mean score parity requires a separate
+controlled model evaluation; engineering tests alone cannot establish it.
+
+Tests:
+
+```bash
+.venv/bin/pytest -q tests/unit/test_spreadsheet_baseline.py tests/integration/test_spreadsheet_baseline_harbor.py
+RUN_DOCKER_TESTS=1 .venv/bin/pytest -q
+```
+
+
+## Validation on 2026-10-31
+
+- Full suite: `RUN_DOCKER_TESTS=1 .venv/bin/pytest -q` → **74 passed**.
+- Source comparison: three schemas exactly match source ToolConfig output; five compactor
+  scenarios and four LastNObservations scenarios match source outputs, prompts and events.
+  Evidence: `results/baseline-source-parity-9fdb4d17/parity.json`.
+- Real Harbor spreadsheet smoke: `results/pytest-spreadsheet-baseline-3c9b1357/`;
+  `exception_info=null`, `Submitted`, all three function names, list/content inspection,
+  output workbook artifacts, and valid native/ATIF trajectories.
+  The script copies the unchanged input, yielding reward=0/regression=1/modification=0;
+  this is expected engineering evidence, not a model capability result.
+- Batch dry-run over the four-task mini dataset confirms automatic prompt selection and
+  budgets 50 model calls / 1700 seconds / 60-second commands.
+- No real model API call or model benchmark was performed. Summary transport/billing,
+  forced compaction and API context-rejection retry were verified with controlled responses.
+
+
+## Global policy update (2026-11-02)
+
+Command timeout handling now lives in common/execution.py and applies to every implemented profile,
+not only this baseline. It also recognizes Harbor 0.22 Docker's RuntimeError timeout. Three consecutive
+timeouts yield TimeExceeded, including the final timeout observation in the saved trace; a completed
+command resets the count. The retained max_consecutive_execution_timeouts field only accepts 3.
+Tool setup is excluded from actual model tool-call counts. Summary tokens/calls remain included in
+common/task_metrics.py's task and batch summary.json metrics; see the latest README for field definitions.
+
+
+## Bash-only control (2026-11-02)
+
+configs/agents/mini_swe.yaml selects this harness with tools: bash_only and matches the full profile's
+current budgets/history/compaction. It exposes only bash, rejects view_xlsx/submit calls and does not
+install their scripts. Token counting uses the selected tool schema. The auto-selected mini_swe prompt
+removes their introduction and examples; workbook inspection uses Python and submission uses a standalone
+bash completion-marker command. Full profile behavior is unchanged. Compare with the same model profile,
+data and CLI overrides; neither deterministic copy smoke nor implementation parity demonstrates score parity.

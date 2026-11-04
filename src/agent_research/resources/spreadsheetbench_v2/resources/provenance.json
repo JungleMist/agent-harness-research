@@ -1,0 +1,10 @@
+{
+  "adapters_url": "https://github.com/harbor-framework/adapters",
+  "adapters_commit": "7b4df9deb2381ae32f26e6cebec06aaa2975dc56",
+  "reference_adapter": "src/spreadsheetbench-verified",
+  "local_source_sha256": {
+    "evaluation/evaluation.py": "fcf9984d0effad979fcac432b84dd6751b6fc0f67df93577155892214e8ecf6f",
+    "evaluation/open_spreadsheet.py": "9f50ca883067c99dbd254f2b6620dd97157c1f56ae24e0ec692d30813a82dba1",
+    "SWE-agent/spreadsheet.Dockerfile": "8e3626bb9710abf5f26f40594d0474f9510ee624ac04c4657536572551dd4f96"
+  }
+}
