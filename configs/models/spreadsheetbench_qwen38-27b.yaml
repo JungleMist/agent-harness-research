@@ -5,7 +5,7 @@ model:
   top_p: 1
   name: openai/qwen3.8-27b
   base_url: http://127.0.0.1:8000/v1
-  api_key: null
+  api_key: "local"
   cost_tracking: ignore_errors
   request_timeout: 300
   retry:

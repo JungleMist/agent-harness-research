@@ -12,3 +12,6 @@ model:
     retries: 20
     min_wait: 10
     max_wait: 120
+
+  max_input_tokens: 32000
+  max_output_tokens: 4000
