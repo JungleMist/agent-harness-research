@@ -79,3 +79,42 @@ RUN_DOCKER_TESTS=1 .venv/bin/pytest -q tests/integration/test_documentation_setu
 
 Docker 验证使用脚本模型，覆盖 mini/micro × 启用/关闭、实际文件内容、系统提示词及 setup 记录；
 不代表真实模型任务表现。
+
+
+## 已准备的官方 openpyxl 3.1.5 文档
+
+任务共享镜像中的实际 openpyxl 版本已用临时无网络容器核对为 3.1.5。
+正式配置为 `configs/environments/harbor_docker_openpyxl_docs.yaml`：
+source 相对指向 `resources/documentation/openpyxl-3.1.5`，入口 `index.md`。
+原来的默认环境配置保持关闭，无需修改 agent 或 prompt profile。
+
+下载准备（仅运行一次，不在每个 trial 中联网）：
+
+```bash
+.venv/bin/python scripts/prepare_openpyxl_docs.py \
+  --output-dir resources/documentation/openpyxl-3.1.5
+```
+
+脚本从 https://openpyxl.pages.heptapod.net/openpyxl/ 下载官方 searchindex 列出的全部页面，
+每页核对声明版本为 3.1.5。保存原始 HTML 和主体内容纯文本，后者便于 cat/sed/grep 阅读，
+保留示例代码缩进、排除全站导航。外部 CSS/JS/图片和另行链接的模块源码页面不镜像，
+因此 HTML 是原始存档，不承诺完整浏览器呈现。`index.md` 是生成的导航，不伪装官方原文。
+许可证来自校验 SHA256 的官方 PyPI 3.1.5 源码包。
+provenance.json 记录下载时间、来源、范围、逐页和逐文件哈希及文本转换方式。
+
+文档是一次下载的网页快照；官方站点本身可更新，重新下载不保证相同字节，
+所以应保留原始快照和 provenance。下载输出目录存在时拒绝覆盖。
+下载资源已加入 Git 忽略列表，脚本、正式 profile 和使用说明纳入源码。
+换机器需重新准备，或连同 provenance 一起复制已有快照。
+
+```bash
+.venv/bin/python scripts/run_benchmark.py \
+  --dataset datasets/spreadsheetbench-v2 \
+  --agent-config configs/agents/mini_swe.yaml \
+  --environment-config configs/environments/harbor_docker_openpyxl_docs.yaml \
+  --workers 4 --output results/openpyxl-docs-treatment
+```
+
+
+正式文档验证证据位于 `results/openpyxl-docs-setup-validation/`：全部下载文件哈希校验、
+真实 Docker 容器中的入口/教程/API/许可证哈希检查、脚本模型 smoke 与全数据集 dry-run 均通过。

@@ -1,0 +1,14 @@
+# Official openpyxl 3.1.5 documentation; run scripts/prepare_openpyxl_docs.py once first.
+# Path is relative to this environment profile, resolved before batching.
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - source: /mnt/spreadsheet_output
+    destination: workbooks
+setup:
+  documentation:
+    enabled: true
+    source: ../../resources/documentation/openpyxl-3.1.5
+    target: /opt/agent-docs/openpyxl
+    entrypoint: index.md

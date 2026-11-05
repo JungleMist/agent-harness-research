@@ -921,3 +921,20 @@ Python 批量入口将源文档复制到 config_snapshot/documentation，各子�
 详见 docs/experiments/openpyxl_documentation.md；示例环境 profile 需填写真实文档源目录。
 验证：默认回归 216 passed, 17 skipped；新增真实 Docker 4 passed（双 harness × 开/关，脚本模型）。
 未捆绑正式 openpyxl 文档内容，调用方提供 source；工程夹具不作为开发文档。
+
+
+## 正式 openpyxl 文档已准备
+
+已用无网络临时容器核对任务共享镜像的 openpyxl 为 3.1.5。
+从官方 https://openpyxl.pages.heptapod.net/openpyxl/ 下载索引列出的 215 页，
+保留原始 HTML 并转换为便于 bash 阅读的主体文本；共 434 文件、10,759,721 字节。
+许可证来自校验 SHA256 的官方 PyPI 3.1.5 源码包；逐页/逐文件来源和哈希在 provenance.json。
+路径：resources/documentation/openpyxl-3.1.5（可重建下载资源，不纳入 Git）。
+新增 scripts/prepare_openpyxl_docs.py 和可直接使用的
+configs/environments/harbor_docker_openpyxl_docs.yaml；原默认配置保持关闭。
+这补充了上一节“未提供正式文档”的状态。准备是一次性操作，不在 trial 中联网下载。
+说明见 docs/experiments/openpyxl_documentation.md。
+
+正式资料真实 Harbor Docker setup + 脚本模型 smoke 已通过，核对容器内入口、教程、API、
+许可证哈希；297 题批量入口 dry-run 通过。证据：results/openpyxl-docs-setup-validation/。
+文档准备/配置针对性测试通过，未调用真实模型、未启动完整 benchmark。

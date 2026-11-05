@@ -16,3 +16,6 @@ results/**
 # Generated datasets: reproduce with scripts/prepare_spreadsheetbench.py.
 /datasets/Debugging/
 /datasets/spreadsheetbench-v2/
+
+# Generated official documentation snapshots; regenerate with prepare_openpyxl_docs.py.
+/resources/documentation/
