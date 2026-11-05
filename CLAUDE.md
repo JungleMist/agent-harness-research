@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status and scope
 
-Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench trials and engineering smoke tests with **Harbor 0.22.0 + mini-SWE-agent 2.4.6**. The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified.
+Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench trials and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified.
 
 Many planned files are **intentionally empty**: `agents/openhands/extensions.py`, everything under `agents/openhands/`, other unimplemented `optimizations/` files, `benchmarks/metrics.py`, `scripts/compare_results.py`, `tests/integration/test_openhands.py`, and other explicitly empty placeholder configs. Model/agent/prompt profiles are implemented. `third_party/software-agent-sdk/` is a placeholder. Don't fill these in with stub or fake implementations unless asked; only the modules the README marks "已实现" (implemented) contain code.
 
@@ -161,7 +161,7 @@ in `resources/spreadsheetbench_v2/`. Keep the original snapshots unchanged; hash
 --task-ids, --limit, --overwrite and --docker-image. Conversion never builds images or invokes models.
 `scripts/build_spreadsheetbench_image.py --tasks-dir DIR` builds the generated shared context once.
 The existing docker/spreadsheetbench-v2 copy is historical; generated contexts use packaged resources.
-Use existing benchmark entry points for execution, pinned Harbor 0.22.0; no P3 environment axis is added.
+Use existing benchmark entry points for execution, pinned Harbor (now 0.25.0); no P3 environment axis is added.
 Default tests use tiny fixtures; opt-in generated-task Docker tests also require SSB_V2_DATASET.
 See docs/data_preparation/spreadsheetbench_v2.md for commands, scoring and validation boundaries.
 This migration preserves the existing datasets, configs, dependencies, upstream submodule and old results.

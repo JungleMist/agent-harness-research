@@ -18,7 +18,7 @@ DEFAULT_TIMEOUT_TEMPLATE = (
 
 
 def is_command_timeout(error):
-    # Harbor 0.22 Docker wraps asyncio.TimeoutError in this exact RuntimeError.
+    # Harbor Docker (0.22 and 0.25) wraps asyncio.TimeoutError in this exact RuntimeError.
     # Do not turn other runtime failures or model/API timeouts into command feedback.
     return isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or (
         type(error) is RuntimeError and re.fullmatch(r"Command timed out after [0-9.eE+\-]+ seconds", str(error)) is not None

@@ -5,7 +5,7 @@ description = "Minimal pinned Harbor and mini-SWE-agent research baseline"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "harbor==0.22.0",
+    "harbor==0.25.0",
     "mini-swe-agent==2.4.6",
     "litellm==1.99.0",
     "openai==2.54.0",

@@ -9,7 +9,7 @@ from minisweagent.environments.local import LocalEnvironment
 
 def test_pinned_versions():
     assert version("mini-swe-agent") == "2.4.6"
-    assert version("harbor") == "0.22.0"
+    assert version("harbor") == "0.25.0"
 
 
 def test_real_mini_loop_saves_native_trajectory(tmp_path):

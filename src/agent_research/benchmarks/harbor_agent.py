@@ -15,6 +15,7 @@ from agent_research.common.composition import check_composition
 from agent_research.common.paths import ROOT
 from agent_research.common.task_metrics import chat_trajectory_metrics, write_metrics
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.mini_swe_agent import convert_mini_swe_agent_to_atif as chat_to_atif
 from harbor.models.agent.context import AgentContext
 
@@ -28,7 +29,7 @@ def write_partial_metrics(native: Path, logs_dir: Path) -> None:
 
 
 class ResearchHarborAgent(BaseAgent):
-    SUPPORTS_ATIF = True
+    capabilities = AgentCapabilities(atif=True)
     HARNESS = None
 
     def __init__(self, *args, smoke=False, config_path=None, model_config_path=None, prompt_config_path=None, **kwargs):

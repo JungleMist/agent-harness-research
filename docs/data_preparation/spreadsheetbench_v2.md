@@ -77,7 +77,7 @@ golden 由 Harbor 在 Oracle / verifier 阶段提供，不进入 agent 镜像。
   --model-config configs/models/spreadsheetbench_qwen38-27b.yaml
 ```
 
-固定验收基线仍为 Harbor 0.22.0、Python 3.13、mini-SWE-agent 2.4.6。
+验收基线原为 Harbor 0.22.0；2026-11-04 升级到 Harbor 0.25.0 后，生成任务的 Oracle／nop／scripted harness Docker 测试已重新通过（Python 3.13、mini-SWE-agent 2.4.6 不变）。
 任务镜像提供 `/workspace`，输入 `/mnt/spreadsheet_data/<原文件名>`，输出
 `/mnt/spreadsheet_output/<原ID>_output.xlsx`，兼容现有工作簿提示词与工件收集。
 

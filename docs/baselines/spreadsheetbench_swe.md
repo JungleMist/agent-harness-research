@@ -139,7 +139,7 @@ RUN_DOCKER_TESTS=1 .venv/bin/pytest -q
 ## Global policy update (2026-11-02)
 
 Command timeout handling now lives in common/execution.py and applies to every implemented profile,
-not only this baseline. It also recognizes Harbor 0.22 Docker's RuntimeError timeout. Three consecutive
+not only this baseline. It also recognizes the Harbor Docker RuntimeError timeout (same text in 0.22 and 0.25). Three consecutive
 timeouts yield TimeExceeded, including the final timeout observation in the saved trace; a completed
 command resets the count. The retained max_consecutive_execution_timeouts field only accepts 3.
 Tool setup is excluded from actual model tool-call counts. Summary tokens/calls remain included in

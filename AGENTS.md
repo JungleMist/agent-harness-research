@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## What this repo is
 
-Research scaffold for studying agent-harness optimizations around a pinned baseline: **Harbor 0.22.0 + mini-SWE-agent 2.4.6**, Python 3.13.x, uv-managed. The current phase runs SpreadsheetBench-2 benchmark trials through Harbor Docker containers. This is research code, not a product.
+Research scaffold for studying agent-harness optimizations around a pinned baseline: **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04), Python 3.13.x, uv-managed. The current phase runs SpreadsheetBench-2 benchmark trials through Harbor Docker containers. This is research code, not a product.
 
 **Read before editing:** `README.md` (Chinese; chronological source of truth — the newest dated sections win), `CLAUDE.md`, and `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code.
 
@@ -225,7 +225,7 @@ in `resources/spreadsheetbench_v2/`. Keep the original snapshots unchanged; hash
 --task-ids, --limit, --overwrite and --docker-image. Conversion never builds images or invokes models.
 `scripts/build_spreadsheetbench_image.py --tasks-dir DIR` builds the generated shared context once.
 The existing docker/spreadsheetbench-v2 copy is historical; generated contexts use packaged resources.
-Use existing benchmark entry points for execution, pinned Harbor 0.22.0; no P3 environment axis is added.
+Use existing benchmark entry points for execution, pinned Harbor (now 0.25.0); no P3 environment axis is added.
 Default tests use tiny fixtures; opt-in generated-task Docker tests also require SSB_V2_DATASET.
 See docs/data_preparation/spreadsheetbench_v2.md for commands, scoring and validation boundaries.
 This migration preserves the existing datasets, configs, dependencies, upstream submodule and old results.

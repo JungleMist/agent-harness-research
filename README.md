@@ -4,7 +4,7 @@
 
 项目位置：`/home/sujunhang/agent-harness-research`（`sujunhang@3090-server`）。
 
-围绕固定基线 **Harbor 0.22.0 + mini-SWE-agent 2.4.6** 研究 agent-harness 优化。当前阶段通过 Harbor Docker 容器运行 SpreadsheetBench-2 benchmark 试验：本地单任务、Docker smoke、单题真实运行、批量故障隔离与逐任务轨迹汇总均可用，并实现了可选的 SpreadsheetBench SWE harness baseline（见 `docs/baselines/spreadsheetbench_swe.md`）。OpenHands SDK、其余 Harness 优化方法、自定义指标及结果对比分析仍保留为空文件或空目录，不提前实现。
+围绕固定基线 **Harbor 0.25.0 + mini-SWE-agent 2.4.6**（2026-11-04 由 0.22.0 升级） 研究 agent-harness 优化。当前阶段通过 Harbor Docker 容器运行 SpreadsheetBench-2 benchmark 试验：本地单任务、Docker smoke、单题真实运行、批量故障隔离与逐任务轨迹汇总均可用，并实现了可选的 SpreadsheetBench SWE harness baseline（见 `docs/baselines/spreadsheetbench_swe.md`）。OpenHands SDK、其余 Harness 优化方法、自定义指标及结果对比分析仍保留为空文件或空目录，不提前实现。
 
 ## 固定基线
 
@@ -12,7 +12,7 @@
 |---|---|
 | Python | `3.13.15`（`.python-version`）；项目限制 `>=3.13,<3.14` |
 | uv | 服务器当前 `0.12.19` |
-| Harbor | `0.22.0`，独立安装到本项目 `.venv`，沿用前期已检查版本 |
+| Harbor | `0.25.0`，独立安装到本项目 `.venv`（2026-11-04 由 0.22.0 升级，见文末） |
 | mini-SWE-agent | `2.4.6`，Git 子模块 + editable 安装 |
 | 子模块提交 | `a83fcae82d2a08f0ee0c688f9d137b3566c097f8`，官方标签 `v2.4.6` |
 | LiteLLM / OpenAI | `1.99.0` / `2.54.0` |
@@ -852,3 +852,25 @@ No real model API calls or opt-in Docker checks were performed for this review.
   `migration_provenance.json`，内层快照 `resources/provenance.json` 不变。
 - baseline 文档的输出 cap 说明更正：启用 compaction 的 fork 基线对所有 provider 下发主调用
   `max_tokens`，此前“源仅对 anthropic/ 设 cap”的说法不适用于该 fork 基线。
+
+## 2026-11-04：Harbor 0.22.0 → 0.25.0 升级
+
+- `pyproject.toml` 改为 `harbor==0.25.0`，并用 `uv lock --upgrade-package harbor` 重新解析：只有 harbor 一项升级，另新增传递依赖 `semver 3.1.0`。
+- 其余顶层精确 pin 不变：mini-swe-agent 2.4.6（子模块未动）、litellm 1.99.0、openai 2.54.0、pydantic 2.13.5、pyyaml 6.0.3、pytest 8.4.2。这些版本都满足 0.25 的下限（litellm ≥1.92、pydantic ≥2.12 等），不需要跟着升级。PyPI 上已有更新版本（如 openai 3.x、pydantic 2.14），但本次不做无关升级。
+- `uv lock --check`、`uv pip check` 均通过。
+- 适配 0.25 的改动：
+  - `ResearchHarborAgent` 把已弃用的 `SUPPORTS_ATIF` 改为 `capabilities = AgentCapabilities(atif=True)`；
+  - 版本 pin 测试改为断言 0.25.0。
+- 逐项核对仓库用到的 Harbor 接口，均可用、语义不变：
+  - `BaseAgent`、`AgentContext`、`Job`/`JobConfig`、`AgentConfig`/`EnvironmentConfig`/`TaskConfig`、`Task`、`AgentFactory`；
+  - `convert_mini_swe_agent_to_atif`：转换逻辑无差异，输出 schema 仍为 ATIF-v1.7；
+  - `Trajectory`：模型新增 v1.8；
+  - Docker exec 超时错误文本 `Command timed out after N seconds` 不变，三连续超时策略继续生效。
+- 验证结果：
+  - 默认回归：178 passed, 13 skipped；
+  - `RUN_DOCKER_TESTS=1` 全量：184 passed；
+  - 生成任务 Docker 测试（`SSB_V2_DATASET` 指向本地 SpreadsheetBench-2 源数据）：7 passed，覆盖 Oracle、nop 和 scripted harness；
+  - smoke：本地 smoke、mini/micro Harbor smoke 均通过；mini 完整 SWE 与 micro bash-only SWE 的工作簿任务无异常，奖励与升级前一致，workbook 产物已收集；
+  - 297 题以内的数据集 dry-run 通过。
+- 已知问题（升级前已存在）：Docker 全量测试末尾有 2 条 `ResourceWarning: subprocess ... is still running`。0.22 下同一套件同样报 2 条 warning；单独运行每个测试文件时都不出现，说明与跨测试的垃圾回收时机有关，不影响结果。另有 1 条 Harbor 内部的 `Task.checksum` DeprecationWarning。
+- 升级前的 `pyproject.toml`、`uv.lock` 和 freeze 清单备份在 `/home/sujunhang/agent-harness-research-backup-harbor022/`。回退方法：恢复这两个文件后执行 `uv sync --locked`。
