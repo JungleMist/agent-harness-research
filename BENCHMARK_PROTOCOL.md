@@ -41,7 +41,7 @@ scripts/run_spreadsheetbench_full.sh --dataset datasets/mini-dataset --dry-run
 
 ## 保留的执行与评分行为
 
-- `environment.timeout` 正确传递到 Harbor 命令桥接，默认命令超时为 60 秒。
+- 命令超时（2026-11-04 起为 `agent.command_timeout_seconds`，旧写法 `environment.timeout` 仍可读取）正确传递到 Harbor 命令桥接，默认命令超时为 60 秒。
 - 工作簿从 `/mnt/spreadsheet_output` 收集到 trial 的 `artifacts/workbooks/`。
 - 正常提交、步数耗尽、任务时间耗尽均进入 verifier，评测已有输出。
   API／基础设施异常单独记录，不伪装成模型得分。
@@ -104,3 +104,16 @@ Python benchmark 数据集入口在输出根目录生成 config_snapshot/effecti
 转换源码与资源归入项目 benchmark 数据准备层，不属于 agent harness 或扩展组合。
 本次迁移不替换当前任务，不修改评分口径、不添加运行锁、不升级 Harbor 0.22.0。
 详细用法、来源和验证边界见 [数据准备文档](docs/data_preparation/spreadsheetbench_v2.md)。
+
+
+## 2026-11-04：environment config 控制 Harbor setup 文档注入
+
+新增 `setup.documentation` 项目配置段：enabled/source/target/entrypoint。
+这是原先“纯 Harbor JobConfig 子集”的明确扩展；其余 Harbor 字段仍原样透传。
+该段由公共 ResearchHarborAgent.setup() 上传目录并验证入口，成功后向系统提示词追加路径，
+覆盖 mini/micro；关闭时无上传或提示。本地 run_agent.py 不受影响。
+Python 批量入口将源文档复制到 config_snapshot/documentation，各子任务共用副本。
+记录实际文件哈希与 setup 耗时，不引入运行锁、不修改任务/镜像/依赖、不调用模型。
+详见 docs/experiments/openpyxl_documentation.md；示例环境 profile 需填写真实文档源目录。
+验证：默认回归 216 passed, 17 skipped；新增真实 Docker 4 passed（双 harness × 开/关，脚本模型）。
+未捆绑正式 openpyxl 文档内容，调用方提供 source；工程夹具不作为开发文档。

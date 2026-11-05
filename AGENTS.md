@@ -259,3 +259,18 @@ source and effective values (provenance only, no locks). The per-command timeout
 budget: agent.command_timeout_seconds (legacy environment.timeout is still read; conflicts and
 other environment keys are errors). Task content (image, compose, workdir, verifier) stays in
 the Harbor task directory. Keep tests/unit/test_harbor_environment.py passing.
+
+
+
+## Harbor setup documentation injection (2026-11-04)
+
+Environment profiles now additionally allow project-owned setup.documentation
+(enabled/source/target/entrypoint); this is an explicit exception to pure JobConfig passthrough.
+benchmarks/harbor_environment.py separates it from Harbor fields and passes it via agent kwargs;
+benchmarks/harbor_setup.py supplies shared validation/upload logic, invoked only from the
+public ResearchHarborAgent.setup before inference. Enabled setup appends a path hint to the
+system template for mini and micro; disabled setup does neither. Python batches copy documents
+into config_snapshot/documentation; relative source paths resolve against the environment YAML.
+No task/image/dependency edits, automatic downloads or run locks. Source content is caller supplied.
+See docs/experiments/openpyxl_documentation.md and tests/unit/test_documentation_setup.py;
+RUN_DOCKER_TESTS=1 tests/integration/test_documentation_setup_docker.py covers both harnesses.

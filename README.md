@@ -908,3 +908,16 @@ No real model API calls or opt-in Docker checks were performed for this review.
 - 本地轨迹仅工作目录路径不同；dry-run 仅新增 `environment` 字段。
 
 未包含的内容：sweeps 接入、实验元组、`compare_results.py`、`benchmarks/metrics.py`（P4）；产物声明迁入任务 `task.toml` 需要修改转换器，暂未进行。
+
+
+## 2026-11-04：environment config 控制 Harbor setup 文档注入
+
+新增 `setup.documentation` 项目配置段：enabled/source/target/entrypoint。
+这是原先“纯 Harbor JobConfig 子集”的明确扩展；其余 Harbor 字段仍原样透传。
+该段由公共 ResearchHarborAgent.setup() 上传目录并验证入口，成功后向系统提示词追加路径，
+覆盖 mini/micro；关闭时无上传或提示。本地 run_agent.py 不受影响。
+Python 批量入口将源文档复制到 config_snapshot/documentation，各子任务共用副本。
+记录实际文件哈希与 setup 耗时，不引入运行锁、不修改任务/镜像/依赖、不调用模型。
+详见 docs/experiments/openpyxl_documentation.md；示例环境 profile 需填写真实文档源目录。
+验证：默认回归 216 passed, 17 skipped；新增真实 Docker 4 passed（双 harness × 开/关，脚本模型）。
+未捆绑正式 openpyxl 文档内容，调用方提供 source；工程夹具不作为开发文档。

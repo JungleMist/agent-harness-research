@@ -11,6 +11,7 @@ from pathlib import Path
 from agent_research.agents.base import GRADABLE_EXIT_STATUSES
 from agent_research.agents.registry import harness_manifest, load_adapter
 from agent_research.benchmarks.harbor_executor import HarborExecutor
+from agent_research.benchmarks.harbor_setup import inject_documentation, validate_setup
 from agent_research.common.composition import check_composition
 from agent_research.common.paths import ROOT
 from agent_research.common.task_metrics import chat_trajectory_metrics, write_metrics
@@ -32,11 +33,14 @@ class ResearchHarborAgent(BaseAgent):
     capabilities = AgentCapabilities(atif=True)
     HARNESS = None
 
-    def __init__(self, *args, smoke=False, config_path=None, model_config_path=None, prompt_config_path=None, **kwargs):
+    def __init__(self, *args, smoke=False, config_path=None, model_config_path=None, prompt_config_path=None,
+                 environment_setup=None, **kwargs):
         super().__init__(*args, **kwargs)
         if not isinstance(smoke, bool):
             raise ValueError("smoke must be a boolean")
         self.smoke = smoke
+        self.environment_setup = validate_setup({} if environment_setup is None else environment_setup, ROOT)
+        self.documentation_metadata = {}
         manifest = harness_manifest(self.HARNESS)
         self.adapter = load_adapter(Path(config_path) if config_path else ROOT / manifest.default_agent_config,
                                     model_config=Path(model_config_path) if model_config_path else None,
@@ -53,6 +57,10 @@ class ResearchHarborAgent(BaseAgent):
         if result.return_code != 0:
             raise RuntimeError("Task image must provide /workspace")
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+        hint, self.documentation_metadata = await inject_documentation(
+            environment, self.environment_setup, self.logs_dir)
+        if hint:
+            self.adapter.config["agent"]["system_template"] += hint
 
     async def run(self, instruction, environment, context: AgentContext):
         manifest = self.adapter.manifest
@@ -94,6 +102,7 @@ class ResearchHarborAgent(BaseAgent):
                             manifest.version_key: self.version(), "task_metrics": metrics,
                             "cost_estimate_available": data["info"].get("cost_estimate_available", False),
                             "composition": check_composition(self.adapter.config),
+                            **({"documentation": self.documentation_metadata} if self.documentation_metadata else {}),
                             **({"harness": baseline.get("name"), "summary_calls": len(summaries)} if baseline else {})}
         if result.get("exit_status") not in GRADABLE_EXIT_STATUSES:
             raise RuntimeError(f"{manifest.display_name} exited with {result.get('exit_status')}")

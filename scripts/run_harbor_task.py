@@ -28,6 +28,7 @@ GENERIC_SOURCES = (
     "scripts/run_harbor_task.py", "src/agent_research/agents/base.py", "src/agent_research/agents/registry.py",
     "src/agent_research/benchmarks/harbor_agent.py", "src/agent_research/benchmarks/harbor_executor.py",
     "src/agent_research/benchmarks/harbor_environment.py",
+    "src/agent_research/benchmarks/harbor_setup.py",
     "src/agent_research/common/config.py", "src/agent_research/common/composition.py",
     "src/agent_research/common/llm.py", "src/agent_research/common/run_logging.py",
     "src/agent_research/common/execution.py", "src/agent_research/common/task_metrics.py",

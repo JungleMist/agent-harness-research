@@ -1,0 +1,14 @@
+# Template: replace source with a real server directory before using this profile.
+# See docs/experiments/openpyxl_documentation.md. setup is project-owned, not a Harbor field.
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - source: /mnt/spreadsheet_output
+    destination: workbooks
+setup:
+  documentation:
+    enabled: true
+    source: /absolute/path/to/openpyxl-docs
+    target: /opt/agent-docs/openpyxl
+    entrypoint: index.md
