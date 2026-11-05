@@ -1,6 +1,6 @@
 # Agent Harness Research
 
-新增原生数据准备入口见 [SpreadsheetBench-v2 数据准备](docs/data_preparation/spreadsheetbench_v2.md)（2026-11-04）；当前架构以文末最新日期记录为准。
+新增原生数据准备入口（“原生”指集成进本项目，非 SpreadsheetBench-2 upstream 原生实现）见 [SpreadsheetBench-v2 数据准备](docs/data_preparation/spreadsheetbench_v2.md)（2026-11-04）；移植来源归属见 [移植来源审计](docs/移植来源审计.md)；当前架构以文末最新日期记录为准。
 
 项目位置：`/home/sujunhang/agent-harness-research`（`sujunhang@3090-server`）。
 
@@ -50,7 +50,7 @@ agent-harness-research/
 │       ├── optimizations/
 │       │   ├── __init__.py
 │       │   ├── base.py                       # 空占位
-│       │   ├── context_management.py         # 已实现：SWE baseline 的有状态摘要压缩与最近 N 次观测
+│       │   ├── context_management.py         # 已实现：fork 移植的有状态摘要压缩 + upstream 最近 N 次观测
 │       │   ├── tool_feedback.py              # 空占位
 │       │   ├── error_recovery.py             # 空占位
 │       │   └── trajectory_selection.py       # 空占位
@@ -66,7 +66,7 @@ agent-harness-research/
 │       ├── resources/
 │       │   ├── spreadsheetbench_v2/           # 已实现：转换模板、评分快照、构建资源及来源
 │       │   └── spreadsheetbench_swe/         # 已实现：view_xlsx.py、source_tools.json、
-│       │                                     #   provenance.json、LICENSE.SWE-agent
+│       │                                     #   逐组件 provenance.json、LICENSE.SWE-agent
 │       └── common/
 │           ├── __init__.py
 │           ├── config.py                     # 已实现：agent/model/prompt 配置组合
@@ -833,3 +833,22 @@ The upstream mini-SWE-agent worktree remains clean; existing runs were not resta
 Initial review validation: 178 passed, 13 skipped; focused launcher/sampling/snapshot tests: 30 passed.
 Python syntax, offline dependency lock and installed dependency consistency checks passed.
 No real model API calls or opt-in Docker checks were performed for this review.
+
+
+## 2026-11-04：移植来源归属修正
+
+依据 [移植来源审计](docs/移植来源审计.md) 修正来源说明，只改文档、注释和 provenance 元数据，
+不改变运行行为、配置、评分、快照文件及其哈希。
+
+- SpreadsheetBench SWE baseline 的来源是 **JungleMist 的个人修改 fork**（本地检出 `418dc01`），
+  不是官方 upstream harness 的原样复现；upstream 对照为同一检出的 `upstream` remote `5842db8`。
+- 上下文摘要压缩、应急压缩、完整请求 token 估计/摘要请求、compact profile、Qwen 模型配置属于
+  JungleMist fork 新增（`85965d8`、`8def7f0`、`a6c0d0c` 等），这些新增部分暂未声明许可。
+  view_xlsx、工具配置、LastNObservations、提示词模板等 upstream 内容继续保留 SWE-agent MIT notice。
+- `context_management.py` 开头不再笼统写“adapted under its MIT license”，改为分组件说明；
+  `resources/spreadsheetbench_swe/provenance.json` 保留原哈希，新增逐文件状态与逐组件来源。
+- SpreadsheetBench-v2：转换器为 JungleMist 参考 Harbor adapters 改写；`evaluation.py` 快照含 fork 修改
+  （`790b710`、`2f4c35d`），`open_spreadsheet.py` 与 upstream 一致。归属补在外层
+  `migration_provenance.json`，内层快照 `resources/provenance.json` 不变。
+- baseline 文档的输出 cap 说明更正：启用 compaction 的 fork 基线对所有 provider 下发主调用
+  `max_tokens`，此前“源仅对 anthropic/ 设 cap”的说法不适用于该 fork 基线。

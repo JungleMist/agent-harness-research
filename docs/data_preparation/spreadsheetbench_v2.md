@@ -7,6 +7,22 @@ LibreOffice helper、Docker 源文件、wheels、许可证及来源信息位于
 `migration_provenance.json`；原始快照来源见 `resources/provenance.json`。
 来源哈希仅用于追溯，不构成运行锁。
 
+**来源归属**：本文及 README 中的“原生数据准备”指“集成进本项目内部”，不代表 SpreadsheetBench-2
+upstream 原生实现。各部分来源不同（逐项说明见 `migration_provenance.json` 的 `source_attribution`
+及 `docs/移植来源审计.md`）：
+
+- 转换器：JungleMist 参考 Harbor adapters（`7b4df9d`，`spreadsheetbench-verified`）改写，
+  来源为 fork 检出中未提交的本地目录；`LICENSE.adapter`（Apache-2.0）随源 adapter 目录带入，
+  JungleMist 自己新增部分未另行声明许可。
+- `resources/evaluation.py`：SpreadsheetBench-2 upstream 评测核心，**含 JungleMist fork 修改**
+  （`790b710`、`2f4c35d`：外部 harness 路径/标签、run.json 元信息、缺失轮数为 null、文件名清洗、
+  DATA_ROOT），快照取自 fork `418dc01`，不是未经修改的 upstream evaluator。
+- `resources/open_spreadsheet.py`：与 upstream 字节一致；wrapper 的重算失败检测等是本项目新增。
+- `resources/spreadsheet.Dockerfile`：upstream 环境，fork `2f4c35d` 仅改了基础镜像地址；
+  Harbor 镜像拼接、本地 wheels 和工作目录属于 adapter/本项目集成。
+
+快照文件及其内层 `provenance.json` 保持不变，归属补充只写在外层迁移来源中。
+
 ## 转换
 
 在项目根目录，使用项目已安装的 Python 环境：
@@ -67,7 +83,7 @@ golden 由 Harbor 在 Oracle / verifier 阶段提供，不进入 agent 镜像。
 
 ## 评分与验证
 
-原 evaluator 内容保持不变。Embedded 公式题跳过重算；其他数值/颜色题经 LibreOffice
+原 evaluator 快照（fork `418dc01` 版本，含上述 fork 修改）内容保持不变。Embedded 公式题跳过重算；其他数值/颜色题经 LibreOffice
 重算临时副本。`reward.json` 保留二值 `reward`、`regression_accuracy`、
 `modification_accuracy`，沿用四位小数及 regression >= 0.998 的规则。
 缺失/损坏提交按原评分器给零分；重算等基础设施异常不输出 reward，交由 Harbor 记录异常。

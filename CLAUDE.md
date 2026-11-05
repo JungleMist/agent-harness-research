@@ -78,6 +78,9 @@ material differences before editing; explicit user instructions authorize intent
 See `docs/baselines/spreadsheetbench_swe.md`. The pinned upstream checkout/run/step remain untouched;
 the opt-in baseline uses its query hook and model/environment interfaces. Plain mini defaults remain plain.
 Raw trajectories and all summary usage must remain available; engineering checks are not score parity.
+Attribution is per component (docs/移植来源审计.md, provenance.json `components`): the compactor,
+compact/Qwen profiles and evaluator changes are JungleMist fork additions with no declared license;
+viewer, LastNObservations and templates keep the SWE-agent MIT notice. Never label fork additions upstream.
 
 
 ## Output defaults

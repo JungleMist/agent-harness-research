@@ -33,6 +33,34 @@
     "tests/test_rewards.py": "55eedc1c26f1ea306d9f761aedf8f7cbb04cb0b6a543f8ecb5eded7f19c2be07",
     "uv.lock": "e868800e90a058adb9aa9cd7e5aaf8b7b9e9000d3a07cda2cf20baa76a25a2f6"
   },
-  "integration": "Native agent_research benchmark data preparation; resource snapshots unchanged. Hashes are provenance, not runtime locks.",
-  "tested_target": "Harbor 0.22.0 / Python 3.13; validation results recorded separately."
+  "integration": "Integrated into agent_research's benchmark data-preparation layer ('native' means in-project, not a SpreadsheetBench-2 upstream implementation); resource snapshots unchanged. Hashes are provenance, not runtime locks.",
+  "tested_target": "Harbor 0.22.0 / Python 3.13; validation results recorded separately.",
+  "source_attribution": {
+    "adapter_code": {
+      "origin": "Written by JungleMist with reference to Harbor adapters (resources/provenance.json: adapters_commit 7b4df9d, src/spreadsheetbench-verified).",
+      "source_state": "Local uncommitted directory in the fork checkout; not part of fork commit 418dc01 or SpreadsheetBench-2 upstream.",
+      "license": "LICENSE.adapter (Apache-2.0) was carried over from the source adapter directory; no separate license has been declared for JungleMist's own additions."
+    },
+    "resources/evaluation.py": {
+      "origin": "SpreadsheetBench-2 upstream evaluator core, modified in JungleMist's fork (source commit 418dc0100494a8d0c89f70b9820f6b949f2ac746).",
+      "fork_commits": [
+        "790b710",
+        "2f4c35d"
+      ],
+      "fork_changes": "parse_option, process_single_item, evaluation: external harness path/label, run.json metadata, null missing rounds, file-name sanitizing, DATA_ROOT.",
+      "note": "Not an unmodified upstream evaluator; the snapshot keeps these fork changes."
+    },
+    "resources/open_spreadsheet.py": {
+      "origin": "SpreadsheetBench-2 upstream, byte-identical.",
+      "note": "Recalculation-failure detection in the wrapper is not part of this helper."
+    },
+    "resources/spreadsheet.Dockerfile": {
+      "origin": "SpreadsheetBench-2 upstream with a fork base-image mirror change.",
+      "fork_commits": [
+        "2f4c35d"
+      ],
+      "note": "Harbor image layering, local wheels and work directories are adapter/target integration."
+    },
+    "resources/provenance.json": "Immutable snapshot kept as-is; this section supersedes its missing fork attribution."
+  }
 }

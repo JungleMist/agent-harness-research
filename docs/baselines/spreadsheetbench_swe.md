@@ -1,17 +1,32 @@
-# SpreadsheetBench SWE-agent feature baseline on mini-SWE-agent
+# SpreadsheetBench SWE-agent modified-fork feature baseline on mini-SWE-agent
 
-This is an opt-in harness-feature reproduction, not a claim of identical trajectories,
+This is an opt-in harness-feature reproduction of a **modified personal fork**, not of the
+official SpreadsheetBench-2 upstream harness as-is. It is also not a claim of identical trajectories,
 model scores, historical dataset preprocessing, or total SWE-agent behavior.
 The ordinary mini profiles keep using the upstream DefaultAgent unchanged.
 The new profile subclasses its documented `query` hook and implements the model/environment
 interfaces; upstream `run`, `step`, format-error handling, saves and the third-party checkout are untouched.
 
-Source: `/home/sujunhang/excel_benchmark/SpreadsheetBench-2`, commit
+Source: JungleMist's modified SpreadsheetBench-2 fork, local checkout
+`/home/sujunhang/excel_benchmark/SpreadsheetBench-2`, commit
 `418dc0100494a8d0c89f70b9820f6b949f2ac746`, specifically `spreadsheet.yaml` plus
-`spreadsheet_compact.yaml`. Relevant source file hashes and adaptations are shipped in
-`src/agent_research/resources/spreadsheetbench_swe/provenance.json`. The viewer and context
-algorithm are adapted under the accompanying SWE-agent MIT license. These hashes record
-provenance and never lock execution.
+`spreadsheet_compact.yaml`. Upstream comparison uses the same checkout's `upstream` remote
+at `5842db8`. Source file hashes, per-file upstream/fork status, per-component origins and
+adaptations are shipped in `src/agent_research/resources/spreadsheetbench_swe/provenance.json`;
+these hashes record provenance and never lock execution.
+
+Attribution is component-specific (detailed audit: `docs/移植来源审计.md`):
+
+- **Fork additions by JungleMist** (not SpreadsheetBench-2 upstream): the context compactor
+  and emergency compaction (`85965d8`, threshold refinement `8def7f0`), full-request token
+  counting and summary requests (`85965d8`), the `spreadsheet_compact.yaml` profile
+  (`a6c0d0c`), the Qwen model profile and the compaction-enabled main-call output cap.
+  No separate license has been declared for these fork additions.
+- **Upstream code under the SWE-agent MIT license** (`resources/spreadsheetbench_swe/LICENSE.SWE-agent`):
+  the byte-identical `view_xlsx` viewer, tool configs/schemas, LastNObservations, prompt and
+  observation templates, timeout behavior and the retry policy reference.
+- **Target integration** written for this project: mini/micro bridging, `ContextPipeline`,
+  parser/validation, request policy, ledger/ATIF accounting and the global execution policy.
 
 ## Select the baseline
 
@@ -40,12 +55,18 @@ use the converted spreadsheet task above for this baseline's tool smoke.
 The baseline auto-selects its source prompt profile if `--prompt-config` is omitted.
 A custom prompt profile must include the observation templates required by this harness.
 Keep model transport/credentials separate. The selected model must declare positive
-`max_input_tokens` and `max_output_tokens`. The provided 32000/4000 values reproduce source
-configuration metadata; they do not probe the endpoint's actual capacity. Unlike source
-SWE-agent, which set the main-call `max_tokens` cap only for `anthropic/` models and left
-OpenAI-compatible calls to the endpoint's output policy, the declared `max_output_tokens`
-is sent as `max_tokens` on every main call regardless of provider (2026-11-04 change; before
-that, OpenAI-compatible main calls were uncapped). Summary calls always set their own token cap.
+`max_input_tokens` and `max_output_tokens`. The provided 32000/4000 values reproduce the fork's
+configuration (added in `85965d8`); they do not probe the endpoint's actual capacity.
+The declared `max_output_tokens` is sent as `max_tokens` on every main call regardless of
+provider (2026-11-04 change in this project). This matches the documented fork baseline:
+with compaction enabled, fork `agents.py` sets
+`completion_kwargs["max_tokens"] = model.model_max_output_tokens` for every provider
+(cap wiring from `85965d8`, this form from `8def7f0`). An earlier version of this document
+said the source capped only `anthropic/` main calls; that may describe plain upstream without
+the fork compaction path, but not the fork baseline documented here. Whether this
+project's main calls were capped before 2026-11-04 cannot be reconstructed from its single
+initial commit; the README's 2026-11-04 entry records the observed gap. Summary calls always
+set their own token cap.
 
 ## Reproduced features
 
@@ -57,14 +78,14 @@ that, OpenAI-compatible main calls were uncapped). Summary calls always set thei
 | Prompt injection | Source system/task/workflow prompts; `instruction`, `spreadsheet_path`, `output_path` derive only from task-visible `instruction.md` text, never verifier config or golden files. |
 | Observations | Source empty-output warning and 10000-character head/tail truncation. Complete execution output remains in each tool message's `extra.raw_output`. |
 | Timeouts | Configured command timeout, warning feedback, reset after a completed command, exit after three consecutive timeouts; maps to mini `TimeExceeded` so Harbor can grade existing output. |
-| History | Source LastNObservations with n=3/polling=1, retaining its first-observation exemption and keep/remove tags. Only the outgoing context changes. |
-| Compaction | Stateful source algorithm: trigger at 80% of declared model input tokens, retain 3 recent completed steps, summaries up to 1200 tokens, 12000-token chunking, prior-memory updates. |
-| Emergency | Source pair-preserving eviction and observation/reasoning elision, once after API context rejection; fixed system/task context is retained or the run exits. |
+| History | Upstream LastNObservations (selected by the fork's compact profile) with n=3/polling=1, retaining its first-observation exemption and keep/remove tags. Only the outgoing context changes. |
+| Compaction | Stateful fork-added algorithm (not upstream): trigger at 80% of declared model input tokens, retain 3 recent completed steps, summaries up to 1200 tokens, 12000-token chunking, prior-memory updates. |
+| Emergency | Fork-added pair-preserving eviction and observation/reasoning elision, once after API context rejection; fixed system/task context is retained or the run exits. |
 | Summary API | Same model/endpoint, no tools/tool_choice, normal credential-safe timeout/retry/deadline handling. Calls, tokens and cost are included in total usage. |
 
 The summary preserves workbook paths, sheet/cell coordinates, formulas, edits, verification,
 remaining work and uncertainty, and treats tool output as data. Failed summaries explicitly
-mark omitted earlier steps, as in source. Budget/deadline exits are not converted into successful
+mark omitted earlier steps, as in the fork compactor. Budget/deadline exits are not converted into successful
 summaries. The default 50 model-call budget includes summary requests, so it can yield fewer
 than 50 tool actions. Costs of unknown-price models remain unavailable rather than “free”.
 
@@ -73,8 +94,8 @@ than 50 tool actions. Costs of unknown-price models remain unavailable rather th
 - `agents/mini_swe/extensions.py`: opt-in agent/model and deterministic smoke.
 - `agents/mini_swe/spreadsheet_tools.py`: schemas, parser and environment dispatch; common/execution.py supplies the global timeout policy.
 - `prompts/spreadsheetbench.py`: task-visible template variables.
-- `optimizations/context_management.py`: adapted source compactor and history filter.
-- `resources/spreadsheetbench_swe/`: viewer, license, source provenance.
+- `optimizations/context_management.py`: ported fork compactor, ported upstream LastNObservations, target pipeline.
+- `resources/spreadsheetbench_swe/`: MIT-licensed upstream viewer, SWE-agent license, component-level provenance.
 
 Native trajectories retain raw messages, full tool output, summary usage, context events,
 model-facing request hashes/token estimates/covered-step counts and memory snapshots.

@@ -1,6 +1,18 @@
-"""SpreadsheetBench SWE-agent context compaction, adapted under its MIT license.
+"""Model-facing context processing for the SpreadsheetBench SWE baseline.
 
-See resources/spreadsheetbench_swe/provenance.json and LICENSE.SWE-agent.
+Components in this module have different origins (see the ``components`` section of
+resources/spreadsheetbench_swe/provenance.json):
+
+- ``ContextCompactionConfig`` / ``ContextCompactor`` are ported from JungleMist's personal
+  SpreadsheetBench-2 fork (introduced in fork commit 85965d8, threshold refinement in
+  8def7f0). They are not part of SpreadsheetBench-2 upstream or SWE-agent. No separate
+  license has been declared for these fork additions.
+- ``last_n_observations`` ports upstream SWE-agent's ``LastNObservations`` history
+  processor; that behavior remains covered by the SWE-agent MIT notice in
+  resources/spreadsheetbench_swe/LICENSE.SWE-agent.
+- ``tag_history`` / ``ContextPipeline`` and the mini/micro message bridging are
+  integration code written for this project.
+
 The algorithms operate on copies and never mutate the stored raw trajectory.
 """
 
@@ -42,6 +54,8 @@ class ContextCompactionConfig(BaseModel):
 
 
 class ContextCompactor:
+    """Port of JungleMist's fork compactor (85965d8, 8def7f0); not an upstream algorithm."""
+
     def __init__(
         self,
         config: ContextCompactionConfig,
@@ -206,7 +220,10 @@ class ContextCompactor:
 
 
 def last_n_observations(history: History, n: int = 3) -> History:
-    """Port LastNObservations polling=1, preserving its first-observation exemption."""
+    """Port upstream SWE-agent LastNObservations polling=1 (MIT, see LICENSE.SWE-agent).
+
+    Preserves its first-observation exemption and keep/remove output tags.
+    """
     if type(n) is not int or n <= 0:
         raise ValueError("last_n_observations must be a positive integer")
     indices = [i for i, item in enumerate(history)

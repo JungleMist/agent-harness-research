@@ -1,6 +1,13 @@
 {
   "source_repository": "/home/sujunhang/excel_benchmark/SpreadsheetBench-2",
+  "source_description": "JungleMist's personal modified fork of SpreadsheetBench-2 (local checkout); not the official upstream release.",
   "source_commit": "418dc0100494a8d0c89f70b9820f6b949f2ac746",
+  "upstream_reference": {
+    "description": "SpreadsheetBench-2 upstream, as fetched into the same local checkout's 'upstream' remote.",
+    "compared_commit": "5842db8f836887db15144b267467339bb7458f92",
+    "pre_fork_upstream_commit": "83d415c",
+    "note": "Upstream changes between 83d415c and 5842db8 touch only README. Some 'upstream' framework code originates from SWE-agent rather than the SpreadsheetBench-2 authors."
+  },
   "source_files": {
     "config/spreadsheet.yaml": "97ab309de2d3fca05100a70a02196027ffda2137844aede59678ca7112bd30d6",
     "config/spreadsheet_compact.yaml": "9c74ad9e0b805f10ab854fa7a23a8a21b28f928d49707920a5ac508004fbb2b7",
@@ -17,7 +24,175 @@
     "sweagent/run/run_single.py": "5f884387ee20918426311d631ea8ba556a33e61d30261f2ecd16f96e5a45552f",
     "config/spreadsheet_qwen38-27b.yaml": "b75113093012f57ed8fd7a4ff516a3dd8aa8e83ea60ff32b85827af018bf5537"
   },
+  "source_file_status": {
+    "config/spreadsheet.yaml": {
+      "status": "upstream_modified_in_fork",
+      "fork_commits": [
+        "85965d8",
+        "8def7f0"
+      ],
+      "note": "Fork adds compaction config and model token limits; templates and tool config unchanged."
+    },
+    "config/spreadsheet_compact.yaml": {
+      "status": "fork_only",
+      "fork_commits": [
+        "a6c0d0c"
+      ]
+    },
+    "sweagent/agent/context_compaction.py": {
+      "status": "fork_only",
+      "fork_commits": [
+        "85965d8",
+        "8def7f0"
+      ]
+    },
+    "sweagent/agent/history_processors.py": {
+      "status": "upstream_unchanged"
+    },
+    "tools/view_xlsx/config.yaml": {
+      "status": "upstream_unchanged"
+    },
+    "tools/view_xlsx/bin/view_xlsx": {
+      "status": "upstream_unchanged"
+    },
+    "tools/submit/config.yaml": {
+      "status": "upstream_unchanged"
+    },
+    "tools/submit/bin/submit": {
+      "status": "upstream_unchanged"
+    },
+    "sweagent/tools/commands.py": {
+      "status": "upstream_unchanged"
+    },
+    "sweagent/agent/models.py": {
+      "status": "upstream_modified_in_fork",
+      "fork_commits": [
+        "85965d8"
+      ],
+      "note": "Fork adds count_input_tokens() and summarize_context(); RetryConfig is upstream."
+    },
+    "sweagent/agent/agents.py": {
+      "status": "upstream_modified_in_fork",
+      "fork_commits": [
+        "790b710",
+        "85965d8",
+        "8def7f0"
+      ],
+      "note": "Fork adds external harness, compactor wiring, one emergency retry and the main-call max_tokens cap; timeout handling is upstream."
+    },
+    "sweagent/tools/parsing.py": {
+      "status": "upstream_unchanged"
+    },
+    "sweagent/run/run_single.py": {
+      "status": "upstream_modified_in_fork",
+      "fork_commits": [
+        "790b710",
+        "2f4c35d"
+      ],
+      "note": "Listed as reference only; the runner, ExternalHarnessAgent and harness_worker.py are not ported."
+    },
+    "config/spreadsheet_qwen38-27b.yaml": {
+      "status": "fork_only",
+      "fork_commits": [
+        "2f4c35d",
+        "ed15682",
+        "85965d8"
+      ]
+    }
+  },
+  "fork_author": "JungleMist",
+  "components": [
+    {
+      "component": "ContextCompactionConfig / ContextCompactor (stateful summary, chunking, recent-step retention, failure elision, emergency compaction)",
+      "target": "optimizations/context_management.py",
+      "origin": "fork_addition",
+      "fork_commits": [
+        "85965d8",
+        "8def7f0"
+      ],
+      "license": "not declared for the fork additions"
+    },
+    {
+      "component": "Input-limit-derived trigger (80% ratio) and emergency target",
+      "target": "optimizations/context_management.py",
+      "origin": "fork_addition",
+      "fork_commits": [
+        "8def7f0"
+      ],
+      "license": "not declared for the fork additions"
+    },
+    {
+      "component": "Full-request token estimate and tool-free summary request counted in budget",
+      "target": "common/llm.py, agents/mini_swe/extensions.py, agents/micro/sockets.py",
+      "origin": "fork_addition re-wired by target integration",
+      "fork_commits": [
+        "85965d8"
+      ],
+      "note": "Retry, ledger and ATIF accounting are target integration."
+    },
+    {
+      "component": "spreadsheet_compact profile (LastNObservations n=3 selection) and Qwen model profile",
+      "target": "configs/agents/spreadsheetbench_swe.yaml, configs/models/spreadsheetbench_qwen38-27b.yaml",
+      "origin": "fork_configuration",
+      "fork_commits": [
+        "a6c0d0c",
+        "2f4c35d",
+        "ed15682",
+        "85965d8"
+      ],
+      "note": "The selected algorithm itself is upstream; target profile composition is not a copy of the fork's YAML inheritance loader."
+    },
+    {
+      "component": "LastNObservations (first-observation exemption, keep/remove tags)",
+      "target": "optimizations/context_management.py: last_n_observations",
+      "origin": "upstream (SWE-agent)",
+      "license": "MIT, LICENSE.SWE-agent"
+    },
+    {
+      "component": "view_xlsx viewer, tool configs and schemas",
+      "target": "resources/spreadsheetbench_swe/view_xlsx.py (byte-identical copy), source_tools.json",
+      "origin": "upstream",
+      "license": "MIT, LICENSE.SWE-agent"
+    },
+    {
+      "component": "bash/view_xlsx/submit tools and single function-call constraint",
+      "target": "tools/function_calls.py, tools/spreadsheet.py",
+      "origin": "upstream behavior + target adaptation",
+      "note": "Argument validation, mini exception bridging and helper installation are target code."
+    },
+    {
+      "component": "System/task/workflow prompts, empty-output warning, 10000-char truncation, timeout warning template",
+      "target": "configs/prompts/spreadsheetbench_swe.yaml, render_observations()",
+      "origin": "upstream",
+      "license": "MIT, LICENSE.SWE-agent",
+      "note": "four->three typo fix, task-visible path extraction and bash-only prompt are target adaptations."
+    },
+    {
+      "component": "Command timeout, three consecutive timeouts exit, reset on completion",
+      "target": "common/execution.py",
+      "origin": "upstream behavior generalized by target",
+      "note": "Harbor RuntimeError recognition, StopDecision/metrics and the current 120 s timeout are target choices, not upstream's 60 s."
+    },
+    {
+      "component": "API retry policy (20 attempts, 10-120 s random exponential backoff)",
+      "target": "common/llm.py: RequestPolicy",
+      "origin": "upstream policy reference, rewritten by target",
+      "note": "300 s request timeout, transient-only retry, deadline clipping, SDK retry suppression and credential handling are target code."
+    },
+    {
+      "component": "Model input/output token limits and main-call output cap",
+      "target": "configs/models/*, common/llm.py",
+      "origin": "mixed",
+      "note": "Limit fields are framework features; 32000/4000 values and compaction-enabled max_tokens cap are fork changes (85965d8, 8def7f0); the all-provider cap is target policy."
+    },
+    {
+      "component": "tag_history, ContextPipeline, native-message conversion, mini/micro context sockets",
+      "target": "optimizations/context_management.py, agents/mini_swe/, agents/micro/",
+      "origin": "target_integration"
+    }
+  ],
   "baseline": "spreadsheet.yaml + spreadsheet_compact.yaml",
+  "baseline_kind": "modified-fork feature baseline; not an as-is reproduction of the official upstream harness",
   "adaptations": [
     "Mini submission marker replaces SWE-agent marker",
     "Prompt tool-count typo four corrected to three",
