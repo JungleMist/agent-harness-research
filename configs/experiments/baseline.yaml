@@ -1,7 +1,6 @@
 # Only an engineering smoke baseline, not a benchmark score.
-# The Harbor agent follows the harness of the selected agent config (agents/registry.py).
+# The Harbor agent follows the harness of the selected agent config (agents/registry.py);
+# Harbor environment, attempts and concurrency come from configs/environments/harbor_docker_smoke.yaml.
 smoke: true
-n_attempts: 1
-n_concurrent_trials: 1
 # Verified existing server image; immutable local image ID (no pull/build required).
 docker_image: sha256:ec7d6c95cd3692a2e2d228a8b1ca74e4025b54121fcc4c5da6f09cfa473315ad

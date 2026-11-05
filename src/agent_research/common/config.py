@@ -55,6 +55,32 @@ def normalize_composition(data: dict) -> tuple[dict, list]:
     return harness, extensions
 
 
+def normalize_command_timeout(data: dict) -> dict:
+    """Command timeout is an agent budget: agent.command_timeout_seconds.
+
+    Legacy profiles and snapshots set environment.timeout; it is read as the same value.
+    Harbor environment settings belong in configs/environments/, never in agent YAML.
+    """
+    agent = deepcopy(data["agent"])
+    legacy = data.get("environment") or {}
+    extra = sorted(set(legacy) - {"timeout"})
+    if extra:
+        raise ValueError(f"agent config environment accepts only legacy timeout, not {', '.join(extra)}; "
+                         "Harbor environment settings belong in configs/environments/")
+    if "timeout" in legacy:
+        if "command_timeout_seconds" in agent and agent["command_timeout_seconds"] != legacy["timeout"]:
+            raise ValueError("agent.command_timeout_seconds conflicts with legacy environment.timeout")
+        agent["command_timeout_seconds"] = legacy["timeout"]
+    value = agent.get("command_timeout_seconds")
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError("agent.command_timeout_seconds must be a positive integer")
+    return agent
+
+
+def command_timeout(config: dict, default: int) -> int:
+    return config["agent"].get("command_timeout_seconds") or default
+
+
 def extension_options(config: dict, name: str) -> dict | None:
     return next((deepcopy(item) for item in config.get("extensions", []) if item["name"] == name), None)
 
@@ -62,17 +88,19 @@ def extension_options(config: dict, name: str) -> dict | None:
 def compose_config(agent_config=None, model_config=None, prompt_config=None) -> tuple[dict, dict]:
     """Explicit profiles win; old combined configs remain readable as run snapshots.
 
-    Canonical agent YAML contains agent/environment plus harness/extensions; model YAML
+    Canonical agent YAML contains agent (loop budgets and command timeout) plus
+    harness/extensions; model YAML
     contains model; prompt YAML contains prompts. Inline model/templates are a compatibility
     path. Hashes record the chosen inputs; they never enforce or freeze a protocol.
     """
     agent_path = Path(agent_config or DEFAULT_AGENT_CONFIG).expanduser().resolve()
     data = _mapping(agent_path)
-    if not {"agent", "environment"} <= set(data) or set(data) - AGENT_KEYS:
-        raise ValueError("agent config requires agent/environment and optional legacy model mapping")
+    if "agent" not in data or set(data) - AGENT_KEYS:
+        raise ValueError("agent config requires agent and optional harness/extensions/legacy environment/model mappings")
     if not all(isinstance(data[key], dict) for key in data if key != "extensions"):
         raise ValueError("agent, environment and model must be mappings")
-    config = deepcopy(data)
+    config = {key: value for key, value in deepcopy(data).items() if key != "environment"}
+    config["agent"] = normalize_command_timeout(data)
     config["harness"], config["extensions"] = normalize_composition(data)
     sources = {"agent": _source(agent_path)}
     if model_config is not None or "model" not in data:
@@ -110,6 +138,6 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
 
 def add_config_arguments(parser, *, default_agent_config=None, agent_help=None) -> None:
     parser.add_argument("--agent-config", type=Path, default=default_agent_config,
-                        help=agent_help or f"Agent/environment YAML (default: {default_agent_config or DEFAULT_AGENT_CONFIG})")
+                        help=agent_help or f"Agent YAML: harness, extensions, budgets (default: {default_agent_config or DEFAULT_AGENT_CONFIG})")
     parser.add_argument("--model-config", type=Path, help="Model/endpoint/request YAML (default: configs/models/local_qwen38-27b.yaml)")
     parser.add_argument("--prompt-config", type=Path, help="Prompt templates YAML (default: selected by agent profile)")

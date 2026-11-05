@@ -34,7 +34,7 @@ def test_effective_snapshot_has_all_profiles_and_no_credential_or_default_fallba
     assert loaded.config["agent"]["system_template"] == adapter.config["agent"]["system_template"]
     assert loaded.config["agent"]["step_limit"] == 9
     assert loaded.config["agent"]["wall_time_limit_seconds"] == 77
-    assert loaded.config["environment"]["timeout"] == 11
+    assert loaded.config["agent"]["command_timeout_seconds"] == 11
     assert loaded.resolve_cost_tracking(None) == initial_cost_policy
     assert all(v["path"] == str(snapshot) for v in loaded.config_sources.values())
 

@@ -25,8 +25,7 @@ def save_batch_snapshot(config, output, *, model, steps, wall, command_timeout, 
         resolved=True, name=resolved["name"], base_url=resolved["base_url"], api_key=key_ref,
         cost_tracking="ignore_errors" if smoke else resolve_cost_tracking(config["model"], resolved["base_url"]),
         **resolve_request_config(config["model"]), **resolve_sampling_config(config["model"]))
-    config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall)
-    config["environment"]["timeout"] = command_timeout
+    config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall, command_timeout_seconds=command_timeout)
     directory = Path(output) / "config_snapshot"
     directory.mkdir()
     path = directory / "effective.yaml"

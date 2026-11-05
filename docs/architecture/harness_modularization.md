@@ -191,4 +191,8 @@ harness 效应与模块效应天然混杂。实验必须固定完整元组并记
    - 启用 SpreadsheetBench 扩展时，预算退出带 `baseline_exit_reason`。
 8. **遗留的耦合**(留给 P3):`run_harbor_task.py` 中写死的 `/mnt/spreadsheet_output` 挂载属于数据集↔环境耦合，
    应迁入 environment profile;另有历史文件名 `mini_swe.override.yaml` 尚未改名。
+9. **§3.4 的修正（2026-11-04，P3）**：environment 不作为本仓库自建的选择轴，由 Harbor（Job / JobPlan / Trial）管理。
+   `configs/environments/*.yaml` 是 `JobConfig` 的子集，原样透传。命令超时留在 agent 配置，字段为
+   `agent.command_timeout_seconds`。dataset↔environment 特征匹配不实施，任务内容由 Harbor 任务目录声明。
+   详见 `p3_environment_decoupling.md`。
 

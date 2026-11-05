@@ -874,3 +874,37 @@ No real model API calls or opt-in Docker checks were performed for this review.
   - 297 题以内的数据集 dry-run 通过。
 - 已知问题（升级前已存在）：Docker 全量测试末尾有 2 条 `ResourceWarning: subprocess ... is still running`。0.22 下同一套件同样报 2 条 warning；单独运行每个测试文件时都不出现，说明与跨测试的垃圾回收时机有关，不影响结果。另有 1 条 Harbor 内部的 `Task.checksum` DeprecationWarning。
 - 升级前的 `pyproject.toml`、`uv.lock` 和 freeze 清单备份在 `/home/sujunhang/agent-harness-research-backup-harbor022/`。回退方法：恢复这两个文件后执行 `uv sync --locked`。
+
+## 2026-11-04：P3 environment 配置独立，交由 Harbor 管理
+
+口径与计划见 `docs/architecture/p3_environment_decoupling.md`。Harbor 是 environment 的一部分：环境的创建、执行、产物收集、重试与销毁由 Harbor 的 Job / JobPlan / Trial 负责。本仓库不另建环境抽象，只把环境配置从启动器代码和 agent YAML 中独立出来，原样传给 Harbor。
+
+- `configs/environments/*.yaml` 的内容是 Harbor `JobConfig` 的子集，可写 `environment`、`artifacts`、`retry`、`n_attempts`、`n_concurrent_trials` 和各项超时倍率，键名与 Harbor 一致。
+  - 全仓库只在 `benchmarks/harbor_environment.py` 一处构造 `JobConfig`。
+  - 由启动器决定的键（`agents`、`tasks` 等）写进文件会报错。
+  - Harbor 的 pydantic 模型会静默忽略未知字段，因此这里额外拒绝拼错的嵌套字段，例如 `environment.override_cpu`。
+- 默认配置：
+  - `harbor_docker.yaml`：Harbor 单任务和批量运行的默认值，收集 `/mnt/spreadsheet_output` 到 `workbooks`；
+  - `harbor_docker_smoke.yaml`：用于 smoke，attempts 和并发均为 1，不收集产物。
+  - 两者与改造前写死的值逐字段相同。`configs/experiments/baseline.yaml` 只保留 `smoke` 与镜像 ID。
+- `run_harbor_task.py`、`run_benchmark.py`（`--smoke` 与 `--dataset`）和 `run_spreadsheetbench_full.sh` 新增 `--environment-config`。
+  - 批量运行初始化时写入 `config_snapshot/environment.yaml`，所有子进程只读这份快照。
+  - `run_protocol.json`、`batch_config.json`、`--dry-run` 记录环境配置的来源、哈希和生效值，仅用于溯源。
+- 命令超时属于 agent 预算，字段改为 `agent.command_timeout_seconds`，五个 agent YAML 数值不变。
+  - 旧写法 `environment.timeout`（含已有快照）仍可读取；新旧写法同时出现且取值冲突，或 `environment` 中出现其他键，都会报错。
+  - 它与 Harbor 任务级的 `[agent] timeout_sec` 不同：前者限制单条命令，后者限制整个 agent 阶段，后者可用环境配置中的 `agent_timeout_multiplier` 调整。
+- 任务内容（镜像、compose、workdir、verifier）仍由 Harbor 任务目录声明。
+
+```bash
+.venv/bin/python scripts/run_benchmark.py --dataset datasets/spreadsheetbench-v2 \
+  --agent-config configs/agents/mini_swe.yaml --model-config configs/models/spreadsheetbench_qwen38-27b.yaml \
+  --environment-config configs/environments/harbor_docker.yaml
+```
+
+验证结果：
+- 默认回归：198 passed, 13 skipped；`RUN_DOCKER_TESTS=1` 全量：204 passed；
+- 新增 `tests/unit/test_harbor_environment.py`，20 项；
+- 与改造前的基线比对：mini/micro smoke，以及完整 SWE 与 micro bash-only SWE 的工作簿任务，Harbor trial `config.json` 中的 environment、artifacts、attempts 字段完全一致，ATIF、`metrics.json`、奖励和 workbook 产物也一致；
+- 本地轨迹仅工作目录路径不同；dry-run 仅新增 `environment` 字段。
+
+未包含的内容：sweeps 接入、实验元组、`compare_results.py`、`benchmarks/metrics.py`（P4）；产物声明迁入任务 `task.toml` 需要修改转换器，暂未进行。

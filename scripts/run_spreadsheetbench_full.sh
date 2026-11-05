@@ -10,6 +10,7 @@ SSB_MODEL=""
 SSB_AGENT_CONFIG=""
 SSB_MODEL_CONFIG=""
 SSB_PROMPT_CONFIG=""
+SSB_ENVIRONMENT_CONFIG=""
 SSB_STEPS=""
 SSB_WALL=""
 SSB_TIMEOUT=""
@@ -19,14 +20,15 @@ usage() {
   cat <<'EOF'
 Usage: scripts/run_spreadsheetbench_full.sh --dataset DIR [OPTIONS]
   --model MODEL          Model/provider ID (otherwise YAML model.name, then AGENT_MODEL from environment/.env)
-  --agent-config FILE   Agent/environment YAML (default: configs/agents/mini_swe_harbor.yaml)
+  --agent-config FILE   Agent YAML: harness, extensions, budgets (default: configs/agents/mini_swe_harbor.yaml)
   --model-config FILE   Model/endpoint/request YAML (default: configs/models/local_qwen38-27b.yaml)
   --prompt-config FILE  Prompt templates YAML (default: configs/prompts/mini_swe.yaml)
+  --environment-config FILE  Harbor environment YAML (default: configs/environments/harbor_docker.yaml)
   --output DIR           New result directory (default: results/<dataset>_<agent>_<model>_<YYYYMMDDHHmm>/)
   --workers N            Concurrent independent tasks (default: 1)
   --steps N             Override agent step limit (default profile: 30)
   --wall-time N         Override agent wall time (default profile: 1200)
-  --command-timeout N   Override tool command timeout (default profile: 60)
+  --command-timeout N   Override agent.command_timeout_seconds (default profile: 60)
   --dataset DIR         Required: directory containing converted Harbor task folders
   --dry-run             Discover tasks and print settings; no model calls/output run
   -h, --help            Show this help
@@ -44,7 +46,7 @@ EOF
 }
 while (( $# )); do
   case "$1" in
-    --model|--output|--workers|--steps|--wall-time|--command-timeout|--dataset|--agent-config|--model-config|--prompt-config)
+    --model|--output|--workers|--steps|--wall-time|--command-timeout|--dataset|--agent-config|--model-config|--prompt-config|--environment-config)
       (( $# >= 2 )) || { echo "Missing value: $1" >&2; exit 2; }
       case "$1" in
         --model) SSB_MODEL="$2";; --output) SSB_OUTPUT="$2";;
@@ -53,6 +55,7 @@ while (( $# )); do
         --dataset) SSB_DATASET="$2";;
         --agent-config) SSB_AGENT_CONFIG="$2";; --model-config) SSB_MODEL_CONFIG="$2";;
         --prompt-config) SSB_PROMPT_CONFIG="$2";;
+        --environment-config) SSB_ENVIRONMENT_CONFIG="$2";;
       esac
       shift 2;;
     --dry-run) SSB_DRY_RUN=1; shift;;
@@ -68,7 +71,7 @@ done
 if [[ -n "$SSB_OUTPUT" && "$SSB_OUTPUT" != /* ]]; then
   SSB_OUTPUT="$SSB_CALLER_CWD/$SSB_OUTPUT"
 fi
-for variable in SSB_AGENT_CONFIG SSB_MODEL_CONFIG SSB_PROMPT_CONFIG; do
+for variable in SSB_AGENT_CONFIG SSB_MODEL_CONFIG SSB_PROMPT_CONFIG SSB_ENVIRONMENT_CONFIG; do
   if [[ -n "${!variable}" && "${!variable}" != /* ]]; then
     printf -v "$variable" '%s/%s' "$SSB_CALLER_CWD" "${!variable}"
   fi
@@ -77,7 +80,7 @@ cd "$SSB_ROOT"
 [[ -x "$SSB_PYTHON" ]] || { echo "Missing project .venv/bin/python" >&2; exit 2; }
 export SSB_ROOT SSB_DATASET SSB_PYTHON SSB_OUTPUT SSB_MODEL SSB_CALLER_CWD
 export SSB_STEPS SSB_WALL SSB_TIMEOUT SSB_WORKERS SSB_DRY_RUN
-export SSB_AGENT_CONFIG SSB_MODEL_CONFIG SSB_PROMPT_CONFIG
+export SSB_AGENT_CONFIG SSB_MODEL_CONFIG SSB_PROMPT_CONFIG SSB_ENVIRONMENT_CONFIG
 
 # Discover the current task set; no frozen protocol or image preflight.
 SSB_CONFIG_JSON="$("$SSB_PYTHON" - <<'PY'
@@ -106,10 +109,14 @@ counts=Counter(tomllib.loads((t/'task.toml').read_text()).get('metadata',{}).get
 if output.exists():raise SystemExit(f'Refusing to overwrite existing output: {output}; specify --output to select a different run directory')
 steps=int(os.environ['SSB_STEPS']) if os.environ['SSB_STEPS'] else adapter.config['agent'].get('step_limit',30)
 wall=int(os.environ['SSB_WALL']) if os.environ['SSB_WALL'] else adapter.config['agent'].get('wall_time_limit_seconds',1200)
-timeout=int(os.environ['SSB_TIMEOUT']) if os.environ['SSB_TIMEOUT'] else adapter.config['environment'].get('timeout',60)
+timeout=int(os.environ['SSB_TIMEOUT']) if os.environ['SSB_TIMEOUT'] else (adapter.config['agent'].get('command_timeout_seconds') or 60)
 if any(type(value) is not int or value<=0 for value in (steps,wall,timeout)):
     raise SystemExit('Batch budgets must be positive integers')
+from agent_research.benchmarks.harbor_environment import describe,load_environment_config,require_single_attempt
+environment,environment_source=load_environment_config(os.environ['SSB_ENVIRONMENT_CONFIG'] or None)
+require_single_attempt(environment)
 config={'output':str(output),'model':model,'config_sources':adapter.config_sources,'dataset':str(dataset),'tasks':len(tasks),'categories':dict(counts),
+        'environment_source':environment_source,'environment':describe(environment),
         'steps':steps,'wall_time':wall,
         'command_timeout':timeout,'workers':int(os.environ['SSB_WORKERS']),
         'engineering_smoke':False}
@@ -142,6 +149,7 @@ run_one() {
   [[ -z "$SSB_AGENT_CONFIG" ]] || config_args+=(--agent-config "$SSB_AGENT_CONFIG")
   [[ -z "$SSB_MODEL_CONFIG" ]] || config_args+=(--model-config "$SSB_MODEL_CONFIG")
   [[ -z "$SSB_PROMPT_CONFIG" ]] || config_args+=(--prompt-config "$SSB_PROMPT_CONFIG")
+  [[ -z "$SSB_ENVIRONMENT_CONFIG" ]] || config_args+=(--environment-config "$SSB_ENVIRONMENT_CONFIG")
   echo "Starting $name"
   "$SSB_PYTHON" "$SSB_ROOT/scripts/run_harbor_task.py" \
     --task "$task" --output "$out" --model "$SSB_MODEL" \

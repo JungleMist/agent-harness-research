@@ -47,7 +47,7 @@ Key details:
 
 - Versions are pinned exactly in `pyproject.toml` and `uv.lock` (Python 3.13.x). Don't upgrade dependencies or move the submodule casually, and don't edit files under `third_party/mini-swe-agent`.
 - Commits should include `.gitmodules`, the submodule gitlink, `.python-version`, and `uv.lock`.
-- Everything under `results/` except `.gitkeep` is git-ignored output. Disk space on the server is tight (the root partition was at 96% before setup), so plan capacity before adding parallel containers or datasets.
+- Everything under `results/` except `.gitkeep` is git-ignored output. Disk space on the server is tight (the root partition is ~87% full with ~239G free, checked 2026-11-04; ~96% before setup), so plan capacity before adding parallel containers or datasets.
 
 
 ## Per-task trajectory exports
@@ -165,3 +165,21 @@ Use existing benchmark entry points for execution, pinned Harbor (now 0.25.0); n
 Default tests use tiny fixtures; opt-in generated-task Docker tests also require SSB_V2_DATASET.
 See docs/data_preparation/spreadsheetbench_v2.md for commands, scoring and validation boundaries.
 This migration preserves the existing datasets, configs, dependencies, upstream submodule and old results.
+
+
+## Environment config (P3, 2026-11-04)
+
+Plan and record: docs/architecture/p3_environment_decoupling.md. Harbor is part of the environment:
+its Job/JobPlan/Trial layers create, run, collect artifacts from, retry and delete it. This repo
+keeps no environment abstraction. configs/environments/*.yaml are subsets of Harbor JobConfig
+(environment, artifacts, retry, attempts/concurrency, timeout multipliers), passed through
+unchanged by benchmarks/harbor_environment.py, the only place that builds JobConfig. Launcher-owned
+keys (agents, tasks, datasets, jobs_dir, job_name, quiet, source_jobs) are rejected; unknown nested
+fields are rejected because Harbor's models silently ignore them. Defaults: harbor_docker.yaml
+(task/batch, collects /mnt/spreadsheet_output as workbooks) and harbor_docker_smoke.yaml (smoke).
+All Harbor entry points and the shell runner accept --environment-config; batches snapshot it to
+config_snapshot/environment.yaml for every child; run_protocol/batch_config/dry-run record its
+source and effective values (provenance only, no locks). The per-command timeout is an agent
+budget: agent.command_timeout_seconds (legacy environment.timeout is still read; conflicts and
+other environment keys are errors). Task content (image, compose, workdir, verifier) stays in
+the Harbor task directory. Keep tests/unit/test_harbor_environment.py passing.

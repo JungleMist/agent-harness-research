@@ -1,0 +1,10 @@
+# Harbor-managed environment for Harbor task and dataset runs (default).
+# Keys are a subset of Harbor JobConfig and are passed to it unchanged;
+# see benchmarks/harbor_environment.py for the allowed keys.
+environment:
+  type: docker
+  delete: true
+# SpreadsheetBench workbooks; matches the former hard-coded launcher behavior.
+artifacts:
+  - source: /mnt/spreadsheet_output
+    destination: workbooks

@@ -57,7 +57,7 @@ class ResearchHarborAgent(BaseAgent):
     async def run(self, instruction, environment, context: AgentContext):
         manifest = self.adapter.manifest
         executor = HarborExecutor(environment, asyncio.get_running_loop(),
-                                  timeout=self.adapter.config["environment"].get("timeout", 15))
+                                  timeout=self.adapter.config["agent"].get("command_timeout_seconds") or 15)
         native = self.logs_dir / manifest.native_trajectory
         try:
             result, data = await asyncio.to_thread(

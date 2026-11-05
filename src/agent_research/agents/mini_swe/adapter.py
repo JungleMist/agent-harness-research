@@ -151,7 +151,8 @@ class MiniSweAdapter:
         elif executor is not None:
             env = ExecutorEnvironment(executor)
         else:
-            env = LocalEnvironment(**dict(self.config["environment"], cwd=str(workdir)))
+            timeout = self.config["agent"].get("command_timeout_seconds")
+            env = LocalEnvironment(cwd=str(workdir), **({"timeout": timeout} if timeout else {}))
         if baseline:
             env = SpreadsheetEnvironment(env,
                 max_consecutive_timeouts=model.harness.max_consecutive_execution_timeouts,
@@ -160,6 +161,7 @@ class MiniSweAdapter:
         else:
             env = MiniExecutionEnvironment(env)
         agent_options = dict(self.config["agent"], output_path=output)
+        agent_options.pop("command_timeout_seconds", None)  # Applied to the environment, not the upstream loop.
         if step_limit is not None:
             if step_limit < 1:
                 raise ValueError("step_limit must be positive")

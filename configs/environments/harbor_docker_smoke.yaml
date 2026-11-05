@@ -1,0 +1,7 @@
+# Harbor-managed environment for the generated engineering smoke task (no artifacts).
+# Network and pull policy belong to the smoke task's own compose file.
+environment:
+  type: docker
+  delete: true
+n_attempts: 1
+n_concurrent_trials: 1

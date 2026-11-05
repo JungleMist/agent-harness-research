@@ -43,7 +43,7 @@ scripts/run_spreadsheetbench_full.sh --dataset datasets/spreadsheetbench-v2 --wo
 - `src/agent_research/` — implemented modules:
   - `agents/mini_swe/adapter.py` (thin adapter over the upstream `DefaultAgent` loop; smoke model, credential-safe transport with request timeout/retry), `agents/mini_swe/extensions.py` + `spreadsheet_tools.py` (opt-in SpreadsheetBench SWE baseline: agent/model subclasses, tool schemas/parser, environment wrapper), `benchmarks/harbor_agent.py` (shared Harbor agent for all harnesses) + `benchmarks/harbor_executor.py`, `agents/micro/` (micro harness), `agents/registry.py`, `tools/`, `common/config.py` (config composition), `benchmarks/harbor_dataset.py` (generic local Harbor dataset dispatch), `common/output.py` (default run directories), `common/trajectory.py` (per-task exports), `optimizations/context_management.py` (compactor ported from JungleMist's fork, not upstream; upstream SWE-agent LastNObservations; see component provenance), `prompts/` (prompt config validation/composition; `spreadsheetbench.py` injects task-visible paths), `resources/spreadsheetbench_swe/` (licensed `view_xlsx.py`, source provenance, MIT license).
 - `scripts/` — entry points: `run_agent.py`, `run_benchmark.py`, `run_harbor_task.py`, `run_spreadsheetbench_full.sh`, `export_trajectories.py`.
-- `configs/` — `agents/*.yaml` (agent/environment budgets; `mini_swe.yaml` local/smoke default, `mini_swe_harbor.yaml` Harbor task/batch default, `spreadsheetbench_swe.yaml` SWE baseline), `models/*.yaml` (model transport/request profiles; default `local_qwen38-27b.yaml`), `prompts/*.yaml` (Jinja prompt templates), `experiments/baseline.yaml` (smoke setup incl. pinned image ID).
+- `configs/` — `environments/*.yaml` (Harbor environment configs: JobConfig subsets passed through unchanged; `harbor_docker.yaml` task/batch default, `harbor_docker_smoke.yaml` smoke), `agents/*.yaml` (harness, extensions and agent budgets incl. `command_timeout_seconds`; `mini_swe.yaml` local/smoke default, `mini_swe_harbor.yaml` Harbor task/batch default, `spreadsheetbench_swe.yaml` SWE baseline), `models/*.yaml` (model transport/request profiles; default `local_qwen38-27b.yaml`), `prompts/*.yaml` (Jinja prompt templates), `experiments/baseline.yaml` (smoke setup incl. pinned image ID).
 - `datasets/` — Harbor-format task directories (`mini-dataset` 4 tasks, `spreadsheetbench-v2` 297 tasks, `test_datasets`); each task has `task.toml` + `instruction.md`.
 - `docs/baselines/spreadsheetbench_swe.md` — SWE baseline usage, source provenance and validation boundaries.
 - `docker/spreadsheetbench-v2/` — Dockerfile + local wheels for building the SpreadsheetBench-2 task image; `docker/agent-runner.Dockerfile` is an empty placeholder.
@@ -85,7 +85,7 @@ Many planned files are **deliberately empty** until their phase starts: everythi
 - Commits should include `.gitmodules`, the submodule gitlink, `.python-version`, and `uv.lock`.
 - The Docker smoke uses an immutable local image ID pinned in `configs/experiments/baseline.yaml` with `pull_policy: never` and `network_mode: none` (Harbor's `network_mode="no-network"` is rejected on this Docker path). On a new machine, load that image first or update the config and re-test.
 - Upstream LiteLLM has a known MCP-import issue (litellm#46045). Task images for the in-container `harbor run -a mini-swe-agent` path carry a `UV_CONSTRAINT` pin in their Dockerfile — see the README's 2026-10-29 section before changing those Dockerfiles.
-- Disk space on the server is tight (root partition was ~96% full); plan capacity before adding containers, images, or datasets.
+- Disk space on the server is tight (root partition ~87% full with ~239G free, checked 2026-11-04; ~96% before the initial setup); plan capacity before adding containers, images, or datasets.
 
 ## Trajectory exports
 
@@ -241,3 +241,21 @@ plain `CredentialSafeLitellmModel._request`; explicit per-call caps (summary req
 Both mini and micro plain paths read the value from the selected model config; undeclared
 fields still send no cap. docs/baselines/spreadsheetbench_swe.md records the change; treat
 output-token conditions as changed relative to pre-2026-11-04 runs.
+
+
+## Environment config (P3, 2026-11-04)
+
+Plan and record: docs/architecture/p3_environment_decoupling.md. Harbor is part of the environment:
+its Job/JobPlan/Trial layers create, run, collect artifacts from, retry and delete it. This repo
+keeps no environment abstraction. configs/environments/*.yaml are subsets of Harbor JobConfig
+(environment, artifacts, retry, attempts/concurrency, timeout multipliers), passed through
+unchanged by benchmarks/harbor_environment.py, the only place that builds JobConfig. Launcher-owned
+keys (agents, tasks, datasets, jobs_dir, job_name, quiet, source_jobs) are rejected; unknown nested
+fields are rejected because Harbor's models silently ignore them. Defaults: harbor_docker.yaml
+(task/batch, collects /mnt/spreadsheet_output as workbooks) and harbor_docker_smoke.yaml (smoke).
+All Harbor entry points and the shell runner accept --environment-config; batches snapshot it to
+config_snapshot/environment.yaml for every child; run_protocol/batch_config/dry-run record its
+source and effective values (provenance only, no locks). The per-command timeout is an agent
+budget: agent.command_timeout_seconds (legacy environment.timeout is still read; conflicts and
+other environment keys are errors). Task content (image, compose, workdir, verifier) stays in
+the Harbor task directory. Keep tests/unit/test_harbor_environment.py passing.

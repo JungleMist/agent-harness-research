@@ -85,7 +85,7 @@ def test_harbor_launcher_composes_safe_snapshot_and_explicit_budgets(tmp_path,mo
         assert adapter.config["agent"]["system_template"]=="Selected CLI prompt"
         assert adapter.config["agent"]["step_limit"]==9
         assert adapter.config["agent"]["wall_time_limit_seconds"]==71
-        assert adapter.config["environment"]["timeout"]==23
+        assert adapter.config["agent"]["command_timeout_seconds"]==23
         assert adapter.config["model"]["temperature"]==0.4
         assert adapter.config["model"]["top_p"]==0.75
         async def run():return SimpleNamespace(trial_results=[])

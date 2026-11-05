@@ -10,8 +10,10 @@ import time
 from pathlib import Path
 
 from agent_research.agents.registry import load_adapter
+from agent_research.benchmarks.harbor_environment import (DEFAULT_ENVIRONMENT_CONFIG, describe,
+                                                         load_environment_config, require_single_attempt, save_environment_snapshot)
 from agent_research.common.composition import check_composition
-from agent_research.common.config import DEFAULT_HARBOR_AGENT_CONFIG
+from agent_research.common.config import DEFAULT_HARBOR_AGENT_CONFIG, command_timeout as configured_timeout
 from agent_research.common.paths import ROOT
 from agent_research.common.config_snapshot import save_batch_snapshot
 from agent_research.common.output import default_output_directory, agent_label, SMOKE_MODEL
@@ -34,13 +36,13 @@ def add_dataset_arguments(parser):
 
 def dataset_options(args):
     return {name: getattr(args, name) for name in (
-        "model", "steps", "command_timeout", "agent_config", "model_config", "prompt_config"
+        "model", "steps", "command_timeout", "agent_config", "model_config", "prompt_config", "environment_config"
     )} | {"wall": args.wall_time, "workers": args.workers or 1, "dry_run": args.dry_run}
 
 
 async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, steps=None,
                       wall=None, command_timeout=None, workers=1, dry_run=False, smoke=False,
-                      agent_config=None, model_config=None, prompt_config=None):
+                      agent_config=None, model_config=None, prompt_config=None, environment_config=None):
     dataset = dataset.expanduser().resolve()
     if not dataset.is_dir():
         raise ValueError(f"Dataset directory not found: {dataset}")
@@ -50,13 +52,15 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
     invalid = [path.name for path in tasks if not Task.is_valid_dir(path)]
     if invalid:
         raise ValueError(f"Invalid Harbor task directories: {', '.join(invalid)}")
+    environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
+    require_single_attempt(environment)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG,
                            model_config=model_config, prompt_config=prompt_config)
     resolved = {"name": SMOKE_MODEL, "base_url": None, "api_key": None} if smoke else adapter.resolve_model_config(model)
     model = resolved["name"]
     steps = adapter.config["agent"].get("step_limit", 30) if steps is None else steps
     wall = adapter.config["agent"].get("wall_time_limit_seconds", 1200) if wall is None else wall
-    command_timeout = adapter.config["environment"].get("timeout", 60) if command_timeout is None else command_timeout
+    command_timeout = configured_timeout(adapter.config, 60) if command_timeout is None else command_timeout
     if any(type(value) is not int or value <= 0 for value in (workers, steps, wall, command_timeout)):
         raise ValueError("Dataset budgets/workers must be positive integers")
     output = (output.expanduser().resolve() if output is not None else
@@ -67,7 +71,8 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
               "task_paths": [str(path) for path in tasks], "model": model,
               "steps": steps, "wall_time": wall, "command_timeout": command_timeout,
               "workers": workers, "engineering_smoke": smoke, "config_sources": adapter.config_sources,
-              "composition": check_composition(adapter.config)}
+              "composition": check_composition(adapter.config),
+              "environment_source": environment_source, "environment": describe(environment)}
     if dry_run:
         return config
     output.mkdir(parents=True, exist_ok=False)
@@ -75,9 +80,12 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
         snapshot, child_env = save_batch_snapshot(adapter.config, output, model=model, steps=steps,
             wall=wall, command_timeout=command_timeout, smoke=smoke, resolved=resolved)
         config["config_snapshot"] = str(snapshot)
+        # Children read the initial environment config, never the project profile.
+        environment_snapshot = save_environment_snapshot(environment, output)
+        config["environment_snapshot"] = str(environment_snapshot)
         (output / "batch_config.json").write_text(json.dumps(config, indent=2) + "\n")
         (output / "tasks.nul").write_bytes(b"".join(str(path).encode() + b"\0" for path in tasks))
-        profiles = ["--agent-config", str(snapshot)]
+        profiles = ["--agent-config", str(snapshot), "--environment-config", str(environment_snapshot)]
         semaphore = asyncio.Semaphore(workers)
         active = set()
         finished = 0

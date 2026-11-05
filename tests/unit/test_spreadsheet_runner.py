@@ -57,7 +57,7 @@ def test_single_task_accepts_current_files_and_changes_during_run(tmp_path, monk
         assert config.tasks[0].path == task.resolve()
         assert config.artifacts[0].source == "/mnt/spreadsheet_output"
         override = yaml.safe_load((output / "mini_swe.override.yaml").read_text())
-        assert override["environment"]["timeout"] == command_timeout
+        assert override["agent"]["command_timeout_seconds"] == command_timeout
         return SimpleNamespace(run=job_run, job_dir=config.jobs_dir/"job", add_hook=lambda *args: None)
 
     monkeypatch.setattr(runner, "Job", SimpleNamespace(create=create))

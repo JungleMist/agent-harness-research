@@ -11,21 +11,23 @@ from pathlib import Path
 
 import yaml
 from agent_research.agents.registry import harbor_agent_import_path, load_adapter
+from agent_research.benchmarks.harbor_environment import (DEFAULT_ENVIRONMENT_CONFIG, describe, job_config,
+                                                         load_environment_config)
 from agent_research.common.composition import check_composition, composition_sources
-from agent_research.common.config import add_config_arguments, DEFAULT_HARBOR_AGENT_CONFIG
+from agent_research.common.config import add_config_arguments, DEFAULT_HARBOR_AGENT_CONFIG, command_timeout as configured_timeout
 from agent_research.common.paths import ROOT
 from agent_research.common.output import create_output_directory, agent_label, OUTPUT_PATTERN, SMOKE_MODEL
 from agent_research.common.run_logging import raw_run
 from agent_research.common.task_metrics import collect_task_metrics
 from dotenv import load_dotenv
 from harbor.job import Job
-from harbor.models.job.config import JobConfig
-from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
+from harbor.models.trial.config import AgentConfig, TaskConfig
 
 
 GENERIC_SOURCES = (
     "scripts/run_harbor_task.py", "src/agent_research/agents/base.py", "src/agent_research/agents/registry.py",
     "src/agent_research/benchmarks/harbor_agent.py", "src/agent_research/benchmarks/harbor_executor.py",
+    "src/agent_research/benchmarks/harbor_environment.py",
     "src/agent_research/common/config.py", "src/agent_research/common/composition.py",
     "src/agent_research/common/llm.py", "src/agent_research/common/run_logging.py",
     "src/agent_research/common/execution.py", "src/agent_research/common/task_metrics.py",
@@ -41,13 +43,14 @@ def sha256(path):
 async def run(task: Path, output: Path | None, model: str, steps: int | None, wall: int | None,
               command_timeout: int | None = None, smoke: bool = False, *,
               agent_config: Path | None = None, model_config: Path | None = None,
-              prompt_config: Path | None = None):
+              prompt_config: Path | None = None, environment_config: Path | None = None):
+    environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
     config = adapter.config
     manifest = adapter.manifest
     steps = config["agent"].get("step_limit", 30) if steps is None else steps
     wall = config["agent"].get("wall_time_limit_seconds", 1200) if wall is None else wall
-    command_timeout = config["environment"].get("timeout", 60) if command_timeout is None else command_timeout
+    command_timeout = configured_timeout(config, 60) if command_timeout is None else command_timeout
     resolved = adapter.resolve_model_config(model) if not smoke else {"name": SMOKE_MODEL, "base_url": None, "api_key": None}
     model = resolved["name"]
     output = create_output_directory(output, dataset=task.expanduser().resolve().parent.name,
@@ -60,19 +63,16 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
                            "cost_tracking": adapter.resolve_cost_tracking(resolved["base_url"]),
                            **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p"}},
                            **adapter.resolve_request_config()}
-        config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall)
-        config["environment"]["timeout"] = command_timeout
+        config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall, command_timeout_seconds=command_timeout)
         # Historical file name; the snapshot may select any registered harness.
         config_path = output / "mini_swe.override.yaml"
         config_path.write_text(yaml.safe_dump(config))
-        job_config = JobConfig(
-            job_name="task-" + uuid.uuid4().hex[:8], jobs_dir=output / "jobs", quiet=True,
+        # Harbor manages the environment; the environment config passes through unchanged.
+        harbor_job = job_config(
+            environment, job_name="task-" + uuid.uuid4().hex[:8], jobs_dir=output / "jobs",
             agents=[AgentConfig(import_path=harbor_agent_import_path(manifest.name),
                                 model_name=model, kwargs={"config_path": str(config_path), "smoke": smoke})],
-            tasks=[TaskConfig(path=task.resolve())], environment=EnvironmentConfig(type="docker", delete=True),
-            # Dataset-specific mount kept until environment profiles exist (P3).
-            artifacts=[{"source": "/mnt/spreadsheet_output", "destination": "workbooks"}],
-        )
+            tasks=[TaskConfig(path=task.resolve())])
         # `harness` keeps its historical label: the first extension, else the Harbor agent name.
         label = config["extensions"][0]["name"] if config["extensions"] else manifest.harbor_agent_name
         record = {"output_dir": str(output), "task": task.name, "model": model, "harness": label,
@@ -80,6 +80,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
                   "steps": steps, "wall_time": wall, "command_timeout": command_timeout,
                   "model_request": adapter.resolve_request_config(),
                   "config_sources": adapter.config_sources,
+                  "environment_source": environment_source, "environment": describe(environment),
                   "engineering_smoke": smoke, "agent_config_sha256": sha256(config_path),
                   "run_status": "running",
                   "harness_source_sha256": {path: sha256(ROOT / path) for path in GENERIC_SOURCES + composition_sources(config)},
@@ -89,7 +90,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
         try:
             if resolved["api_key"]:
                 os.environ[key_env] = resolved["api_key"]
-            job = await Job.create(job_config)
+            job = await Job.create(harbor_job)
             result = await job.run()
         except BaseException as error:
             record["run_status"] = "cancelled" if isinstance(error, asyncio.CancelledError) else "error"
@@ -123,13 +124,16 @@ def main():
     p.add_argument("--model", help="Override YAML model.name")
     p.add_argument("--steps", type=int, help="Override selected agent config")
     p.add_argument("--wall-time", type=int, help="Override selected agent config")
-    p.add_argument("--command-timeout", type=int, help="Override selected agent config")
+    p.add_argument("--command-timeout", type=int, help="Override agent.command_timeout_seconds (per command)")
     p.add_argument("--smoke", action="store_true", help="Offline engineering check; not a model result")
     add_config_arguments(p, default_agent_config=DEFAULT_HARBOR_AGENT_CONFIG)
+    p.add_argument("--environment-config", type=Path,
+                   help="Harbor environment YAML (JobConfig subset; default: configs/environments/harbor_docker.yaml)")
     a = p.parse_args()
     try:
         result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
-                                 agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config))
+                                 agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config,
+                                 environment_config=a.environment_config))
     except (OSError, ValueError) as error:
         p.error(str(error))
     print(json.dumps(result, indent=2))

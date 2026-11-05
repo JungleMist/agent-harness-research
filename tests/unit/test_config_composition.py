@@ -34,7 +34,7 @@ def test_independent_profiles_combine_without_mutating_inputs(tmp_path):
         config, sources = compose_config(a, m, p)
         assert config["agent"]["system_template"] == f"system-{('one', 'two')[pi]}"
         assert config["model"]["name"] == f"openai/{('one', 'two')[mi]}"
-        assert config["environment"]["timeout"] == 19
+        assert config["agent"]["command_timeout_seconds"] == 19 and "environment" not in config
         assert [sources[key]["path"] for key in ("agent", "model", "prompts")] == list(map(str, (a,m,p)))
         config["agent"]["step_limit"] = 999
         assert compose_config(a,m,p)[0]["agent"]["step_limit"] == 8
@@ -71,7 +71,7 @@ def test_selected_prompts_reach_real_upstream_loop(tmp_path):
     ("model", {"model": [], "agent": {}}, "model mapping"),
     ("prompt", {"prompts": {"system_template":"only-one"}}, "exactly"),
     ("prompt", {"prompts": {"system_template":"{{ broken", "instance_template":"{{ task }}"}}, "Invalid prompts"),
-    ("agent", {"agent": {}, "environment": [], "unrelated": {}}, "agent/environment"),
+    ("agent", {"agent": {}, "environment": [], "unrelated": {}}, "requires agent"),
 ])
 def test_invalid_explicit_profile_is_not_silently_ignored(tmp_path,part,data,match):
     paths=list(profiles(tmp_path))

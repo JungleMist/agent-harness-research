@@ -3,8 +3,7 @@ agent:
   step_limit: 50
   cost_limit: 0
   wall_time_limit_seconds: 3600
-environment:
-  timeout: 120
+  command_timeout_seconds: 120  # per command; Harbor environment: configs/environments/
 harness:
   name: mini_swe
 extensions:

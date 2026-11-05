@@ -29,7 +29,7 @@ def selected_model():
 def test_control_matches_swe_budgets_history_and_prompts():
     control = MiniSweAdapter(ROOT / "configs/agents/mini_swe.yaml")
     swe = MiniSweAdapter(ROOT / "configs/agents/spreadsheetbench_swe.yaml")
-    assert control.config["environment"] == swe.config["environment"]
+    assert control.config["agent"]["command_timeout_seconds"] == swe.config["agent"]["command_timeout_seconds"] == 120
     for key in ("step_limit", "cost_limit", "wall_time_limit_seconds", "system_template"):
         assert control.config["agent"][key] == swe.config["agent"][key]
     harness = extension_options(control.config, "spreadsheetbench_swe"); harness.pop("tools")

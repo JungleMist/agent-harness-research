@@ -17,7 +17,7 @@ from agent_research.common.llm import (ChatTransport, load_project_env, resolve_
 from agent_research.common.paths import ROOT
 from agent_research.common.task_metrics import chat_trajectory_metrics
 
-LOOP_OPTIONS = {"step_limit", "cost_limit", "wall_time_limit_seconds", "max_consecutive_format_errors",
+LOOP_OPTIONS = {"command_timeout_seconds", "step_limit", "cost_limit", "wall_time_limit_seconds", "max_consecutive_format_errors",
                 "system_template", "instance_template"}
 
 
@@ -72,7 +72,8 @@ class MicroAdapter:
         spreadsheet = extension_options(self.config, "spreadsheetbench_swe")
         budget = Budget(options.get("step_limit", 0), options.get("cost_limit", 0.0),
                         options.get("wall_time_limit_seconds", 0), exit_reasons=spreadsheet is not None)
-        base = executor or LocalExecutor(cwd=workdir, **self.config["environment"])
+        timeout = self.config["agent"].get("command_timeout_seconds")
+        base = executor or LocalExecutor(cwd=workdir, **({"timeout": timeout} if timeout else {}))
         task_vars = {}
         if spreadsheet is not None:
             from agent_research.optimizations.spreadsheetbench import SpreadsheetHarnessConfig
