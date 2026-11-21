@@ -16,6 +16,7 @@ from agent_research.common.config import add_config_arguments, DEFAULT_HARBOR_AG
 from agent_research.common.llm import resolve_sampling_config
 from agent_research.common.paths import ROOT
 from agent_research.optimizations.self_improvement import category, learn, read_json, write_json
+from agent_research.optimizations.rsi_budget import check_budget_capability, normalize_budget
 from agent_research.optimizations.rsi_l2 import evolve_l2
 from agent_research.optimizations.rsi_observer import ObserverFailure, observer_options
 
@@ -57,7 +58,7 @@ def load_protocol(path):
     observer = config["observer"]
     base = {"max_excerpts", "max_lessons", "max_excerpt_chars", "context_tokens", "wall_seconds", "thinking"}
     extra = {"output_tokens", "observation_output_tokens", "synthesis_output_tokens",
-             "max_evidence_ids_per_lesson", "output_retries"}
+             "max_evidence_ids_per_lesson", "output_retries", "self_consistency", "temperature", "reasoning_budget", "length_fallback"}
     if not isinstance(observer, dict) or not base <= set(observer) or set(observer) - base - extra:
         raise ValueError("Invalid RSI observer fields")
     if "output_tokens" in observer and "observation_output_tokens" in observer:
@@ -66,13 +67,13 @@ def load_protocol(path):
         raise ValueError("RSI observer thinking must be a boolean")
     observer = config["observer"] = observer_options(observer)
     if (any(type(v) is not int or v < (0 if k == "output_retries" else 1)
-            for k, v in observer.items() if k != "thinking")
+            for k, v in observer.items() if k not in {"thinking", "temperature", "length_fallback", "self_consistency", "reasoning_budget"})
             or max(observer["observation_output_tokens"], observer["synthesis_output_tokens"]) >= observer["context_tokens"]):
         raise ValueError("Invalid RSI observer budgets")
     if config["strategy"] == "l1_l2":
         coach = config.get("coach")
         if (not isinstance(coach, dict)
-                or set(coach) - {"steps", "wall_seconds", "command_timeout", "thinking", "temperature", "best_of_n"}
+                or set(coach) - {"steps", "wall_seconds", "command_timeout", "thinking", "temperature", "best_of_n", "reasoning_budget", "output_retries"}
                 or not {"steps", "wall_seconds", "command_timeout", "thinking"} <= set(coach)
                 or any(type(coach[key]) is not int or coach[key] < 1
                        for key in ("steps", "wall_seconds", "command_timeout"))
@@ -81,6 +82,11 @@ def load_protocol(path):
         n = coach.setdefault("best_of_n", 3)
         if type(n) is not int or n < 1:
             raise ValueError("coach.best_of_n must be a positive integer")
+        if "reasoning_budget" in coach:
+            coach["reasoning_budget"] = normalize_budget(coach["reasoning_budget"], observer=False)
+            coach.setdefault("output_retries", 2)
+        if "output_retries" in coach and (type(coach["output_retries"]) is not int or coach["output_retries"] < 0):
+            raise ValueError("coach.output_retries must be a nonnegative integer")
         resolve_sampling_config(coach)
     return config
 
@@ -199,6 +205,8 @@ async def run(args):
     if resume and config["mechanism"] != "online":
         raise ValueError("--resume currently supports online RSI only")
     l2 = config["strategy"] == "l1_l2"
+    if not args.smoke and any("reasoning_budget" in config.get(role, {}) for role in ("observer", "coach")):
+        check_budget_capability(config, adapter.resolve_model_config())
 
     async def evolve(run, task_root, ids, destination, round_number, previous=None):
         # Offline rounds are independent by design: the prior round's pack is part of the

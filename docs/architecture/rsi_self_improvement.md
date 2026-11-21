@@ -336,3 +336,56 @@ file hashes are provenance only: whitespace edits must not block recovery. Every
 L1 observer stage writes observer_provenance.json recording the old and current source
 metadata and whether it differs. This is not a claim of semantic equivalence when profiles
 really change; retain the metadata when interpreting resumed experiments.
+
+### L1 multi-trajectory reasoning and RSI output budgets
+
+The online and offline mechanisms accept the same optional method settings. Merge the
+following keys into the existing observer and coach mappings to enable the method.
+
+```yaml
+observer:
+  thinking: true
+  temperature: 0.7
+  self_consistency: {n: 3}
+  reasoning_budget: {mode: vllm, thinking_tokens: 2048, observation_answer_tokens: 512, synthesis_answer_tokens: 2048}
+  output_retries: 2
+  length_fallback: true
+coach:
+  thinking: true
+  reasoning_budget: {mode: vllm, thinking_tokens: 2048, answer_tokens: 2048}
+  output_retries: 2
+```
+
+An empty self_consistency mapping enables the defaults shown above for L1. Each sample
+independently observes the same evidence and synthesizes one pack. Identical packs keep
+their sample counts. When distinct valid packs remain, an anonymous temperature-zero
+judge sees the evidence, prior lessons, original packs and counts, and selects one pack
+with supporting evidence IDs. A single valid pack can advance. On exhaustion or failed
+selection the runner retains the previous strategy. L2 receives the selected trajectory.
+The subject agent keeps its own sampling configuration.
+
+Each layer accepts its own reasoning_budget mapping. The per-request total output cap
+is the sum of the thinking allowance and the answer allowance while thinking is on.
+These settings take precedence over the old per-stage total caps and the coach's inherited
+model output cap. In vllm mode the launcher checks the chat-completions OpenAPI schema
+before dataset dispatch. The endpoint must also have a working reasoning parser/config
+at inference time. total_only mode sends the combined limit and leaves thinking allocation
+to the server. The latter mode is suitable for endpoints with no native thinking cap.
+An absent reasoning usage count is unknown. The initial budgets are calibration settings.
+
+L1 shares observer.wall_seconds across candidates and selection. Each candidate additionally
+gets self_consistency.candidate_wall_seconds, defaulting to the round allowance divided by
+N+1. Each schema failure can consume one reminder. A length-truncated empty reply can use
+one remaining reminder with thinking disabled and only the answer allowance. Transport
+errors follow the separate request policy. L2 checks a coach submission in the same Harbor
+task using the shared candidate validator and returns errors to the coach within its original
+step/time limits. Exhausted submissions go to the normal verifier.
+
+The round's l1_candidates directory holds the effective plan, each trajectory's observations
+and result, and the selection judge's calls when needed. l1_decision.json records groups,
+sample counts (group membership), and the selected trajectory. Top-level observations.json
+is a copy of the selected trace for downstream compatibility. Count the candidate and judge
+logs once when measuring total cost. Online resume reuses completed candidates and validated
+responses, and charges pending structured calls against the attempt limit. The L2 coach
+records format reminders in its run directory, including on interrupted attempts. Existing
+profiles without these optional settings continue to use their original sampling and budgets.

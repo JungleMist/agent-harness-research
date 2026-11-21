@@ -15,7 +15,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 REQUEST_DEFAULTS = {"retries": 20, "min_wait": 10.0, "max_wait": 120.0}
 SAMPLING_DEFAULTS = {"temperature": 0, "top_p": 1}
 MODEL_FIELDS = {"name", "base_url", "api_key", "cost_tracking", "request_timeout", "retry",
-                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "resolved"}
+                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "thinking_token_budget", "resolved"}
 API_ONLY_KEYS = {"extra", "message_type", "tags", "is_demo"}
 
 
@@ -50,7 +50,7 @@ def resolve_model_config(settings, model_name=None) -> dict:
                 "api_key": value("api_key", "OPENAI_API_KEY")}
     if not resolved["name"]:
         raise ValueError("Set model.name in the model config, --model, or AGENT_MODEL")
-    if "enable_thinking" in settings:
+    if "enable_thinking" in settings or "thinking_token_budget" in settings:
         resolve_thinking_config(settings)
     thinking = settings.get("thinking")
     if thinking is not None and not isinstance(thinking, bool):
@@ -79,11 +79,18 @@ def resolve_thinking_config(settings=None) -> dict:
     ``chat_template_kwargs.enable_thinking``).
     """
     settings = settings or {}
+    if "thinking_token_budget" in settings:
+        budget = settings["thinking_token_budget"]
+        if type(budget) is not int or budget < 1 or settings.get("enable_thinking") is not True:
+            raise ValueError("thinking_token_budget requires explicit enable_thinking=true and a positive integer")
     if "enable_thinking" in settings:
         value = settings["enable_thinking"]
         if type(value) is not bool or settings.get("thinking") is not None:
             raise ValueError("Use a boolean model.enable_thinking without model.thinking")
-        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": value}}}
+        body = {"chat_template_kwargs": {"enable_thinking": value}}
+        if "thinking_token_budget" in settings:
+            body["thinking_token_budget"] = settings["thinking_token_budget"]
+        return {"extra_body": body}
     thinking = settings.get("thinking", True)
     if thinking is False:
         return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}

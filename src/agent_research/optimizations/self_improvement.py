@@ -186,82 +186,102 @@ def learn(run, dataset, train, output, adapter, *, smoke, round_number, observer
     elif smoke:
         lessons = [{"condition": "editing a workbook", "action": "check the target sheet before writing",
                     "category": None, "evidence_ids": [evidence[0]["id"]]}]
-        write_json(output / "observations.json", {"scripted": True, "calls": []})
+        if "self_consistency" in observer:
+            from agent_research.optimizations.rsi_consistency import select_lessons
+            def scripted_client(path, settings, seconds):
+                write_json(path, {"scripted": True, "calls": []})
+            scripted_lessons = lessons
+            lessons = select_lessons(output, observer, {"engineering_smoke": True}, evidence, prior,
+                                     categories, scripted_client, lambda _: scripted_lessons)
+        else:
+            write_json(output / "observations.json", {"scripted": True, "calls": []})
     else:
         resolved = adapter.resolve_model_config()
         validate_observer_subject(batch, adapter, resolved, output)
         request = adapter.resolve_request_config()
-        transport = ChatTransport(model_name=resolved["name"], api_key=resolved["api_key"],
-                                  model_kwargs={"api_base": resolved["base_url"],
-                                                "timeout": request["request_timeout"], "num_retries": 0,
-                                                **resolve_sampling_config(adapter.config["model"]),
-                                                **resolve_thinking_config({"thinking": observer["thinking"]})},
-                                  retry_config=request["retry"], wall_time_limit=observer["wall_seconds"])
+        sampling = resolve_sampling_config(adapter.config["model"])
+        if "temperature" in observer:
+            sampling["temperature"] = observer["temperature"]
+        def requests(path, settings, seconds, *, judge=False):
+            kwargs = dict(sampling)
+            if judge:
+                kwargs.update(temperature=0, top_p=1)
+            transport = ChatTransport(model_name=resolved["name"], api_key=resolved["api_key"],
+                model_kwargs={"api_base": resolved["base_url"], "timeout": request["request_timeout"],
+                              "num_retries": 0, **kwargs,
+                              **resolve_thinking_config({"thinking": False if judge else settings["thinking"]})},
+                retry_config=request["retry"], wall_time_limit=seconds)
+            return ObserverRequests(path, transport, options=settings, model=resolved["name"],
+                                    count_tokens=count_tokens, write_json=write_json, resume=resume)
         limit = observer["context_tokens"]
-        limit = min(limit, adapter.config["model"].get("max_input_tokens") or limit)
-        observer = dict(observer, context_tokens=limit)
-        requests = ObserverRequests(output / "observations.json", transport, options=observer,
-            model=resolved["name"], count_tokens=count_tokens, write_json=write_json, resume=resume)
-
-        def object_schema(properties):
-            return {"type": "object", "properties": properties, "required": list(properties),
-                    "additionalProperties": False}
-
-        def validate_observation(value):
-            if (not isinstance(value, dict) or set(value) != {"observation"} or
-                    not isinstance(value["observation"], str) or len(value["observation"]) > 400):
-                raise ValueError("Invalid L1 observation")
-
-        def validate_synthesis(value):
-            if not isinstance(value, dict) or set(value) != {"lessons"}:
-                raise ValueError("Invalid L1 synthesis envelope")
-            validate_lessons(value["lessons"], categories, max_lessons=max_lessons)
-            if any(len(lesson["evidence_ids"]) > max_refs for lesson in value["lessons"]):
-                raise ValueError(f"At most {max_refs} evidence IDs per lesson")
-
-        observations = []
-        for item in evidence:
-            tool_error = "kind" in item
-            instruction = ("Identify any actionable tool call mistake and how to prevent or recover from it. "
-                           "Use the diagnostic and arguments. A tool error can occur even if the task passed. "
-                           "If the status is expected or evidence is insufficient, say so."
-                           if tool_error else
-                           "Describe one observed behavior and its plausible relationship to the verifier outcome.")
-            observation = requests.ask(instruction + " Return one observation string of at most 400 characters.",
-                              item, object_schema({"observation": {"type": "string", "maxLength": 400}}),
-                              stage="observation", validate=validate_observation)
-            if (not isinstance(observation, dict) or set(observation) != {"observation"} or
-                    not isinstance(observation["observation"], str) or len(observation["observation"]) > 400):
-                raise ValueError("Invalid L1 observation")
-            observations.append({"id": item["id"], "category": item["category"], **observation})
-            if tool_error:
-                observations[-1]["kind"] = item["kind"]
-        rule_schema = object_schema({
-            "condition": {"type": "string", "maxLength": 240},
-            "action": {"type": "string", "maxLength": 240},
-            "category": {"enum": [None, *sorted({v for v in categories.values() if v is not None})]},
-            "evidence_ids": {"type": "array", "minItems": 1, "maxItems": min(max_refs, len(categories)),
-                             "items": {"enum": list(categories)}},
-        })
-        tool_lessons = (
-            "For observed tool-call problems, create at least one lesson when the evidence supports an actionable fix. "
-            "Cite the corresponding tool-error ID. State when the fix applies and the concrete corrected call, "
-            "argument convention, or recovery action. Consolidate repeated causes and avoid guessing APIs. "
-            if selected_errors else ""
-        )
-        result = requests.ask(f"{tool_lessons}Return a JSON object with a lessons array of up to {max_lessons} reusable rules. Each rule must have "
-                      "condition and action strings (at most 240 characters each), category (null for global), "
-                      f"and evidence_ids (at most {max_refs} cited IDs). Avoid workbook-specific values and submission markers. "
-                      'Use {"lessons": []} if evidence is insufficient. Preserve useful prior lessons within budget.',
-                     {"previous_lessons": prior, "observations": observations},
-                     object_schema({"lessons": {"type": "array", "maxItems": max_lessons,
-                                                "items": rule_schema}}), stage="synthesis", validate=validate_synthesis)
-        if not isinstance(result, dict) or set(result) != {"lessons"}:
-            raise ValueError("Invalid L1 synthesis envelope")
-        lessons = result["lessons"]
+        observer = dict(observer, context_tokens=min(limit, adapter.config["model"].get("max_input_tokens") or limit))
+        def generate(client):
+            return generate_lessons(client, evidence, categories, prior, max_lessons, max_refs, selected_errors)
+        if "self_consistency" in observer:
+            from agent_research.optimizations.rsi_consistency import select_lessons
+            from agent_research.optimizations.rsi_selection import digest
+            identity = {"model": resolved["name"], "endpoint_sha256": digest(resolved["base_url"]), "sampling": sampling}
+            lessons = select_lessons(output, observer, identity, evidence, prior, categories, requests, generate)
+        else:
+            client = requests(output / "observations.json", observer, observer["wall_seconds"])
+            lessons = generate(client)
     validate_lessons(lessons, categories, max_lessons=max_lessons)
     pack = output / "lessons.json"
     write_json(pack, {"schema_version": 1, "engineering_smoke": smoke, "round": round_number, "max_lessons": max_lessons,
                       "evidence_categories": categories, "lessons": lessons,
                       "previous_pack": str(previous_pack) if previous_pack else None})
     return pack
+
+
+def generate_lessons(requests, evidence, categories, prior, max_lessons, max_refs, selected_errors):
+    def object_schema(properties):
+        return {"type": "object", "properties": properties, "required": list(properties),
+                "additionalProperties": False}
+
+    def validate_observation(value):
+        if (not isinstance(value, dict) or set(value) != {"observation"} or
+                not isinstance(value["observation"], str) or len(value["observation"]) > 400):
+            raise ValueError("Expected one observation string of up to 400 characters")
+
+    def validate_synthesis(value):
+        if not isinstance(value, dict) or set(value) != {"lessons"}:
+            raise ValueError('Expected {"lessons": [...]} with no other fields')
+        validate_lessons(value["lessons"], categories, max_lessons=max_lessons)
+        if any(len(lesson["evidence_ids"]) > max_refs for lesson in value["lessons"]):
+            raise ValueError(f"At most {max_refs} evidence IDs per lesson")
+
+    observations = []
+    for item in evidence:
+        tool_error = "kind" in item
+        instruction = ("Identify any actionable tool call mistake and how to prevent or recover from it. "
+                       "Use the diagnostic and arguments. A tool error can occur even if the task passed. "
+                       "If the status is expected or evidence is insufficient, say so."
+                       if tool_error else
+                       "Describe one observed behavior and its plausible relationship to the verifier outcome.")
+        observation = requests.ask(instruction + " Return one observation string of at most 400 characters.",
+                          item, object_schema({"observation": {"type": "string", "maxLength": 400}}),
+                          stage="observation", validate=validate_observation)
+        observations.append({"id": item["id"], "category": item["category"], **observation})
+        if tool_error:
+            observations[-1]["kind"] = item["kind"]
+    rule_schema = object_schema({
+        "condition": {"type": "string", "maxLength": 240},
+        "action": {"type": "string", "maxLength": 240},
+        "category": {"enum": [None, *sorted({v for v in categories.values() if v is not None})]},
+        "evidence_ids": {"type": "array", "minItems": 1, "maxItems": min(max_refs, len(categories)),
+                         "items": {"enum": list(categories)}},
+    })
+    tool_lessons = (
+        "For observed tool-call problems, create at least one lesson when the evidence supports an actionable fix. "
+        "Cite the corresponding tool-error ID. State when the fix applies and the concrete corrected call, "
+        "argument convention, or recovery action. Consolidate repeated causes and avoid guessing APIs. "
+        if selected_errors else ""
+    )
+    result = requests.ask(f"{tool_lessons}Return a JSON object with a lessons array of up to {max_lessons} reusable rules. Each rule must have "
+                  "condition and action strings (at most 240 characters each), category (null for global), "
+                  f"and evidence_ids (at most {max_refs} cited IDs). Avoid workbook-specific values and submission markers. "
+                  'Use {"lessons": []} if evidence is insufficient. Preserve useful prior lessons within budget.',
+                 {"previous_lessons": prior, "observations": observations},
+                 object_schema({"lessons": {"type": "array", "maxItems": max_lessons,
+                                            "items": rule_schema}}), stage="synthesis", validate=validate_synthesis)
+    return result["lessons"]

@@ -1,4 +1,6 @@
 """The only neutral → upstream translation for execution: environments and stop decisions."""
+from pathlib import Path
+
 from minisweagent.environments.local import LocalEnvironment
 from minisweagent.exceptions import LimitsExceeded, Submitted, TimeExceeded
 
@@ -41,6 +43,42 @@ class ExecutorEnvironment(LocalEnvironment):
 
     def cancel(self):
         self.executor.cancel()
+
+
+class CoachSubmissionEnvironment(ExecutorEnvironment):
+    """Return a schema diagnostic to the same coach before accepting its completion marker."""
+
+    def __init__(self, executor, reminders, reminder_log=None):
+        super().__init__(executor)
+        from agent_research.optimizations.self_improvement import read_json
+        self.reminders = reminders
+        self.reminder_log = Path(reminder_log) if reminder_log else None
+        self.repairs = read_json(self.reminder_log) if self.reminder_log and self.reminder_log.exists() else []
+
+    def _check_finished(self, output):
+        try:
+            super()._check_finished(output)
+        except Submitted:
+            if len(self.repairs) >= self.reminders:
+                raise  # The authoritative Harbor verifier scores the last submission.
+            result = self.executor.execute({"command": "python -I /workspace/rsi_schema.py "
+                "/mnt/spreadsheet_output/candidate.json /workspace/evidence.json"})
+            if result["returncode"] == 0:
+                raise
+            if result["returncode"] != 1 or "Rejected L2 candidate:" not in result["output"]:
+                raise RuntimeError("Could not validate the coach submission: " + result["output"][:240])
+            reason = result["output"][:480].strip()
+            self.repairs.append(reason)
+            if self.reminder_log:
+                from agent_research.optimizations.self_improvement import write_json
+                write_json(self.reminder_log, self.repairs)
+            output.update(output=f"{reason}. Correct candidate.json and submit again "
+                          f"(reminder {len(self.repairs)}/{self.reminders}).", returncode=1)
+
+    def serialize(self):
+        result = super().serialize()
+        result["info"]["coach_format_reminders"] = list(self.repairs)
+        return result
 
 
 class HarborEnvironmentBridge(ExecutorEnvironment):

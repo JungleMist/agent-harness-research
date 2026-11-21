@@ -1,0 +1,47 @@
+# Online RSI with independent L1 lesson trajectories and L2 coach candidates.
+mechanism: online
+strategy: l1_l2
+online:
+  batch_size: 5
+  shuffle: true
+shuffle_seed: 42
+# Used by the offline mechanism.
+split_ratios:
+  train: 0.6
+  dev: 0.2
+  test: 0.2
+rounds: 2
+test_round: 2
+
+observer:
+  max_excerpts: 8
+  max_lessons: 6
+  max_excerpt_chars: 900
+  max_evidence_ids_per_lesson: 3
+  context_tokens: 8000
+  wall_seconds: 600
+  thinking: true
+  temperature: 0.7
+  self_consistency:
+    n: 3
+    candidate_wall_seconds: 150
+  reasoning_budget:
+    mode: vllm
+    thinking_tokens: 2048
+    observation_answer_tokens: 512
+    synthesis_answer_tokens: 2048
+  output_retries: 2
+  length_fallback: true
+
+coach:
+  steps: 8
+  wall_seconds: 600
+  command_timeout: 30
+  thinking: true
+  temperature: 0.7
+  best_of_n: 3
+  reasoning_budget:
+    mode: vllm
+    thinking_tokens: 2048
+    answer_tokens: 2048
+  output_retries: 2

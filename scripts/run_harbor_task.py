@@ -45,10 +45,14 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
               command_timeout: int | None = None, smoke: bool = False, *,
               agent_config: Path | None = None, model_config: Path | None = None,
               prompt_config: Path | None = None, environment_config: Path | None = None, lesson_pack: Path | None = None,
-              rsi_state: Path | None = None):
+              rsi_state: Path | None = None, coach_output_retries: int | None = None):
     environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
     config = adapter.config
+    if coach_output_retries is not None:
+        if coach_output_retries < 0 or adapter.manifest.name != "mini_swe":
+            raise ValueError("Coach output retries require mini_swe and a nonnegative count")
+        config["agent"]["coach_output_retries"] = coach_output_retries
     lesson_metadata = {}
     if rsi_state is not None:
         if lesson_pack is not None:
@@ -68,13 +72,15 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
     model = resolved["name"]
     output = create_output_directory(output, dataset=task.expanduser().resolve().parent.name,
                                      agent=agent_label(adapter.config_sources), model=model)
+    if coach_output_retries is not None:
+        config["agent"]["coach_reminder_log"] = str(output.resolve() / "coach_format_reminders.json")
     started = time.monotonic()
     async with raw_run(output) as log:
         key_env = "MSWEA_RUN_KEY_" + uuid.uuid4().hex
         config["model"] = {"resolved": True, "name": model, "base_url": resolved["base_url"],
                            "api_key": "${" + key_env + "}" if resolved["api_key"] else None,
                            "cost_tracking": adapter.resolve_cost_tracking(resolved["base_url"]),
-                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking"}},
+                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "thinking_token_budget"}},
                            **adapter.resolve_request_config()}
         config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall, command_timeout_seconds=command_timeout)
         # Historical file name; the snapshot may select any registered harness.
@@ -141,13 +147,15 @@ def main():
     add_config_arguments(p, default_agent_config=DEFAULT_HARBOR_AGENT_CONFIG)
     p.add_argument("--environment-config", type=Path,
                    help="Harbor environment YAML (JobConfig subset; default: configs/environments/harbor_docker.yaml)")
+    p.add_argument("--coach-output-retries", type=int, help=argparse.SUPPRESS)
     p.add_argument("--lesson-pack", type=Path, help="Validated L1 lesson pack")
     p.add_argument("--rsi-state", type=Path, help="Validated RSI L2 state")
     a = p.parse_args()
     try:
         result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
                                  agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config,
-                                 environment_config=a.environment_config, lesson_pack=a.lesson_pack, rsi_state=a.rsi_state))
+                                 environment_config=a.environment_config, lesson_pack=a.lesson_pack, rsi_state=a.rsi_state,
+                                 coach_output_retries=a.coach_output_retries))
     except (OSError, ValueError) as error:
         p.error(str(error))
     print(json.dumps(result, indent=2))

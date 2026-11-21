@@ -12,18 +12,18 @@ MAX_CANDIDATE_BYTES = 16_384
 def validate_lessons(items, evidence, *, max_lessons=MAX_LESSONS):
     if not isinstance(items, list) or len(items) > max_lessons:
         raise ValueError("Invalid lesson count")
-    for item in items:
+    for index, item in enumerate(items):
         if not isinstance(item, dict) or set(item) != {"condition", "action", "category", "evidence_ids"}:
-            raise ValueError("Invalid lesson fields")
+            raise ValueError(f"lessons[{index}] requires exactly condition, action, category and evidence_ids")
         for field in ("condition", "action"):
             value = item[field]
             if (not isinstance(value, str) or not value.strip() or len(value) > 240
                     or any(ord(c) < 32 for c in value)
                     or "COMPLETETASKANDSUBMITFINALOUTPUT" in re.sub(r"[^A-Z]", "", value.upper())):
-                raise ValueError(f"Invalid lesson {field}")
+                raise ValueError(f"Invalid lesson {field} at lessons[{index}].{field}")
         refs = item["evidence_ids"]
         if not isinstance(refs, list) or not refs or any(not isinstance(r, str) or r not in evidence for r in refs):
-            raise ValueError("Lesson must cite known evidence")
+            raise ValueError(f"Lesson must cite known evidence at lessons[{index}].evidence_ids; got {str(refs)[:120]}")
         route = item["category"]
         if route is not None and not any(route == evidence[r] for r in refs):
             raise ValueError("Lesson route lacks matching evidence")
@@ -32,7 +32,7 @@ def validate_lessons(items, evidence, *, max_lessons=MAX_LESSONS):
 
 def validate_blocks(blocks, evidence, *, allow_remove=False):
     if not isinstance(blocks, dict) or set(blocks) - set(SLOTS):
-        raise ValueError("Unknown prompt block")
+        raise ValueError(f"Unknown prompt block; blocks may contain only {SLOTS}")
     for slot, block in blocks.items():
         if block is None and allow_remove:
             continue
@@ -79,19 +79,26 @@ def load_candidate(path):
     return json.loads(raw), raw
 
 
-def main(candidate_path, evidence_path, reward_path):
+def check_submission(candidate_path, evidence_path):
     evidence = json.loads(Path(evidence_path).read_text())
     previous = {"blocks": evidence["current_blocks"], "evidence_categories": evidence["evidence_categories"]}
+    candidate, _ = load_candidate(Path(candidate_path))
+    compile_candidate(candidate, evidence["l1_pack"], previous)
+
+
+def main(candidate_path, evidence_path, reward_path=None):
     try:
-        candidate, _ = load_candidate(Path(candidate_path))
-        compile_candidate(candidate, evidence["l1_pack"], previous)
+        check_submission(candidate_path, evidence_path)
     except ValueError as error:
         print(f"Rejected L2 candidate: {error}", file=sys.stderr)
         reward = 0
     else:
         reward = 1
+    if reward_path is None:
+        return 0 if reward else 1
     Path(reward_path).write_text(f"{reward}\n")
+    return 0
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    sys.exit(main(*sys.argv[1:]))

@@ -139,7 +139,14 @@ class MiniSweAdapter:
                 cost_tracking="ignore_errors" if smoke else self.resolve_cost_tracking(resolved["base_url"]),
                 retry_config=transport["retry"],
                 wall_time_limit=self.config["agent"].get("wall_time_limit_seconds", 0), **extra_model)
-        if environment is not None:
+        agent_options = dict(self.config["agent"], output_path=output)
+        reminders = agent_options.pop("coach_output_retries", None)
+        if reminders is not None:
+            from agent_research.agents.mini_swe.environment import CoachSubmissionEnvironment
+            if executor is None:
+                raise ValueError("Coach submission validation requires its Harbor executor")
+            env = CoachSubmissionEnvironment(executor, reminders, agent_options.pop("coach_reminder_log", None))
+        elif environment is not None:
             env = environment
         elif executor is not None:
             env = ExecutorEnvironment(executor)
@@ -154,7 +161,6 @@ class MiniSweAdapter:
             env_class = SpreadsheetEnvironment
         env = env_class(env, timeout_template=prompts.get("command_cancelled_timeout_template", DEFAULT_TIMEOUT_TEMPLATE),
                         archive_observations=archive_observations)
-        agent_options = dict(self.config["agent"], output_path=output)
         agent_options.pop("command_timeout_seconds", None)  # Applied to the environment, not the upstream loop.
         if step_limit is not None:
             if step_limit < 1:

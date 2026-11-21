@@ -12,6 +12,7 @@ import yaml
 
 from agent_research.common.paths import ROOT
 from agent_research.common.llm import resolve_sampling_config
+from agent_research.optimizations.rsi_budget import request_budget
 from agent_research.optimizations.rsi_selection import digest, review
 from agent_research.optimizations.self_improvement import apply_lesson_data, read_json, write_json
 from agent_research.optimizations import rsi_schema
@@ -65,10 +66,13 @@ async def coach_trial(directory, evidence, *, adapter, settings):
         f'[environment]\ndocker_image = {json.dumps(image)}\nworkdir = "/workspace"\n')
     (task / "instruction.md").write_text(COACH_PROMPT)
     write_json(env / "evidence.json", evidence)
+    volumes = [{"type": "bind", "source": "./evidence.json", "target": "/workspace/evidence.json",
+                "read_only": True, "bind": {"create_host_path": False}}]
+    if settings.get("output_retries", 0):
+        shutil.copyfile(rsi_schema.__file__, env / "rsi_schema.py")
+        volumes.append(dict(volumes[0], source="./rsi_schema.py", target="/workspace/rsi_schema.py"))
     (env / "docker-compose.yaml").write_text(yaml.safe_dump({"services": {"main": {
-        "pull_policy": "never", "network_mode": "none", "volumes": [{
-            "type": "bind", "source": "./evidence.json", "target": "/workspace/evidence.json",
-            "read_only": True, "bind": {"create_host_path": False}}]}}}))
+        "pull_policy": "never", "network_mode": "none", "volumes": volumes}}}))
     shutil.copyfile(rsi_schema.__file__, task / "tests/rsi_schema.py")
     (task / "tests/test.sh").write_text(
         "#!/bin/sh\nset -eu\nmkdir -p /logs/verifier\n"
@@ -88,6 +92,10 @@ async def coach_trial(directory, evidence, *, adapter, settings):
     elif "thinking" in settings:
         model.pop("thinking", None)
         model["enable_thinking"] = settings["thinking"]
+    if "reasoning_budget" in settings:
+        fields, cap = request_budget(settings["reasoning_budget"], settings["thinking"], "coach")
+        model.pop("thinking_token_budget", None)
+        model.update(fields, max_output_tokens=cap)
     if "temperature" in settings:
         model["temperature"] = settings["temperature"]
     model.update(resolved=True, name=resolved["name"], base_url=resolved["base_url"],
@@ -100,6 +108,8 @@ async def coach_trial(directory, evidence, *, adapter, settings):
                "--agent-config", str(ROOT / "configs/agents/mini_swe_harbor.yaml"),
                "--steps", str(settings["steps"]), "--wall-time", str(settings["wall_seconds"]),
                "--command-timeout", str(settings["command_timeout"])]
+    if settings.get("output_retries", 0):
+        command.extend(["--coach-output-retries", str(settings["output_retries"])])
     with (directory / "coach_launcher.log").open("w") as log:
         process = await asyncio.create_subprocess_exec(*command, cwd=ROOT, env=child_env, stdout=log, stderr=log)
         try:
@@ -135,14 +145,19 @@ def trial_metrics(directory):
         files = list(run.glob("jobs/*/*/agent/metrics.json"))
         if len(files) == 1:
             metrics = read_json(files[0])
-    choices = []
+    choices, reasoning, reminders = [], [], []
     for path in run.glob("jobs/*/*/agent/mini-swe-agent.trajectory.json"):
-        for msg in read_json(path).get("messages", []):
+        trajectory = read_json(path)
+        reminders.extend(trajectory.get("info", {}).get("coach_format_reminders", []))
+        for msg in trajectory.get("messages", []):
             response = msg.get("extra", {}).get("response")
             if isinstance(response, dict):
                 choices.extend(response.get("choices", []))
+                detail = (response.get("usage") or {}).get("completion_tokens_details") or {}
+                reasoning.append(detail.get("reasoning_tokens"))
     return {**{k: metrics.get(k) for k in ("input_tokens", "output_tokens", "total_tokens", "token_usage_complete")},
-            "recorded_responses": len(choices), "length_responses": sum(c.get("finish_reason") == "length" for c in choices)}
+            "reasoning_tokens": sum(reasoning) if reasoning and all(isinstance(v, int) for v in reasoning) else None,
+            "format_reminders": reminders, "recorded_responses": len(choices), "length_responses": sum(c.get("finish_reason") == "length" for c in choices)}
 
 
 async def capture_candidate(root, evidence, lessons, previous, *, adapter, settings, smoke, index):
@@ -177,7 +192,11 @@ async def capture_candidate(root, evidence, lessons, previous, *, adapter, setti
             write_json(path, {"blocks": {"inspection_guidance": {
                 "text": f"Check the target sheet before editing (scripted {index}).", "evidence_ids": [ref]}}})
         else:
-            path = await coach_trial(attempt, evidence, adapter=adapter, settings=settings)
+            trial_settings = settings
+            if "output_retries" in settings:
+                spent = sum(len(read_json(path)) for path in root.glob("attempt_*/coach_run/coach_format_reminders.json"))
+                trial_settings = dict(settings, output_retries=max(0, settings["output_retries"] - spent))
+            path = await coach_trial(attempt, evidence, adapter=adapter, settings=trial_settings)
         candidate, raw = load_candidate(path)
         state = compile_candidate(candidate, lessons, previous)
         record.update(status="valid", candidate=str(path.relative_to(root)), candidate_sha256=hashlib.sha256(raw).hexdigest(),
@@ -233,6 +252,11 @@ async def _evolve_l2(directory, l1_pack, previous_state, *, adapter, settings, s
             "top_p": resolve_sampling_config(settings.get("legacy_model", model))["top_p"],
             "max_output_tokens": settings.get("legacy_model", model).get("max_output_tokens"),
             "evidence_sha256": digest(evidence), "engineering_smoke": smoke}
+    if "reasoning_budget" in settings:
+        plan["reasoning_budget"] = settings["reasoning_budget"]
+        plan["max_output_tokens"] = request_budget(settings["reasoning_budget"], settings["thinking"], "coach")[1]
+    if "output_retries" in settings:
+        plan["output_retries"] = settings["output_retries"]
     plan_path = directory / "coach_plan.json"
     if plan_path.exists() and read_json(plan_path) != plan:
         raise ValueError("Unfinished coach round has different inputs or settings; resume with its saved coach_plan.json settings")
@@ -260,7 +284,7 @@ async def _evolve_l2(directory, l1_pack, previous_state, *, adapter, settings, s
             selected = next(iter(states))
         else:
             judge = await asyncio.to_thread(review, directory, states, baseline, evidence, adapter,
-                                            settings["wall_seconds"], smoke=smoke)
+                                            settings["wall_seconds"], smoke=smoke, output_retries=settings.get("output_retries", 1))
             decision["judge"] = judge
             selected = judge.get("selected")
             if selected is None:
