@@ -1,0 +1,15 @@
+# Keep all other model settings identical between the 128k and 256k experiment arms.
+model:
+  name: openai/qwen3.5-9b
+  base_url: http://127.0.0.1:8001/v1
+  api_key: local  # Placeholder for the unauthenticated local endpoint.
+  temperature: 0
+  top_p: 1
+  cost_tracking: ignore_errors
+  request_timeout: 300
+  retry:
+    retries: 10
+    min_wait: 10
+    max_wait: 120
+  max_input_tokens: 256000
+  max_output_tokens: 4000
