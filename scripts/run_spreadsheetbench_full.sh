@@ -165,10 +165,20 @@ try:
     if int(sys.argv[2])!=0:raise ValueError('Launcher failed; inspect run.log')
     if len(files)!=1:raise ValueError('Expected exactly one trial result')
     trial=json.loads(files[0].read_text())
-    if trial.get('exception_info'):raise ValueError(str(trial['exception_info']))
     provenance=json.loads((root/'run_protocol.json').read_text())
     if provenance['run_status']!='completed':raise ValueError('Task run incomplete')
-    rewards=trial['verifier_result']['rewards']
+    exception=trial.get('exception_info')
+    if exception:
+        from agent_research.agents.registry import DEFAULT_HARNESS,harness_manifest
+        from agent_research.benchmarks.harbor_dataset import model_failure_score
+        record['exception_info']=exception
+        # Protocols written before harness selection ran the default harness.
+        harness=harness_manifest(provenance.get('composition',{}).get('harness',DEFAULT_HARNESS))
+        failure=model_failure_score(trial,harness.display_name)
+        rewards=failure.pop('rewards')
+        record.update(failure)
+    else:
+        rewards=trial['verifier_result']['rewards']
     reward=rewards['reward']
     if reward not in (0,1):raise ValueError('Expected binary benchmark reward')
     metrics={}

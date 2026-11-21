@@ -22,6 +22,35 @@ from agent_research.common.task_metrics import collect_task_metrics, aggregate_m
 from harbor.models.task.task import Task
 
 
+def agent_timeout_score(trial):
+    """Score a verified Harbor agent timeout as a budget failure."""
+    exception = trial.get("exception_info") or {}
+    if exception.get("exception_type") != "AgentTimeoutError":
+        raise ValueError("Harbor trial failed; inspect exception_info and run.log")
+    rewards = (trial.get("verifier_result") or {}).get("rewards")
+    # Harbor records the first exception. Require verifier scores so a later
+    # verifier failure cannot be mistaken for a successfully graded timeout.
+    if not isinstance(rewards, dict) or "reward" not in rewards or any(
+        type(value) not in (int, float) or not math.isfinite(value)
+        for value in rewards.values()
+    ):
+        raise ValueError("Agent timed out and verifier did not return valid rewards")
+    return {"rewards": {**rewards, "reward": 0.0}, "verifier_rewards": rewards,
+            "model_failure": "AgentTimeoutError", "reward_source": "model_failure"}
+
+
+def model_failure_score(trial, display_name):
+    """Score model failures shared by the Python and shell launchers; raise for anything else."""
+    exception = trial.get("exception_info") or {}
+    metadata = (trial.get("agent_result") or {}).get("metadata") or {}
+    if (metadata.get("exit_status") == "RepeatedFormatError"
+            and exception.get("exception_type") == "RuntimeError"
+            and exception.get("exception_message") == f"{display_name} exited with RepeatedFormatError"):
+        return {"rewards": {"reward": 0.0}, "model_failure": "RepeatedFormatError",
+                "reward_source": "model_failure"}
+    return agent_timeout_score(trial)
+
+
 def positive_int(value):
     number = int(value)
     if number <= 0:
@@ -154,9 +183,10 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
                     trial = json.loads(files[0].read_text())
                     record["trial"] = trial.get("trial_name") or files[0].parent.name
                     record["rewards"] = (trial.get("verifier_result") or {}).get("rewards")
-                    if trial.get("exception_info"):
-                        record["exception_info"] = trial["exception_info"]
-                        raise ValueError("Harbor trial failed; inspect exception_info and run.log")
+                    exception = trial.get("exception_info")
+                    if exception:
+                        record["exception_info"] = exception
+                        record.update(model_failure_score(trial, adapter.manifest.display_name))
                     protocol = json.loads((destination / "run_protocol.json").read_text())
                     if protocol["run_status"] != "completed":
                         raise ValueError("Task run incomplete")
