@@ -71,11 +71,24 @@ def dataset_options(args):
 
 async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, steps=None,
                       wall=None, command_timeout=None, workers=1, dry_run=False, smoke=False,
-                      agent_config=None, model_config=None, prompt_config=None, environment_config=None):
+                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, lesson_pack=None, rsi_state=None):
+    if lesson_pack is not None and rsi_state is not None:
+        raise ValueError("Choose either lesson_pack or rsi_state")
     dataset = dataset.expanduser().resolve()
     if not dataset.is_dir():
         raise ValueError(f"Dataset directory not found: {dataset}")
     tasks = sorted(path for path in dataset.iterdir() if path.is_dir() and (path / "task.toml").is_file())
+    if task_names is not None:
+        missing = set(task_names) - {task.name for task in tasks}
+        if missing:
+            raise ValueError(f"Unknown task IDs: {sorted(missing)}")
+        if isinstance(task_names, list):
+            by_name = {task.name: task for task in tasks}
+            if len(set(task_names)) != len(task_names):
+                raise ValueError("Ordered task IDs must be unique")
+            tasks = [by_name[name] for name in task_names]
+        else:
+            tasks = [task for task in tasks if task.name in task_names]
     if not tasks:
         raise ValueError(f"No Harbor task directories found under: {dataset}")
     invalid = [path.name for path in tasks if not Task.is_valid_dir(path)]
@@ -115,6 +128,14 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
         (output / "batch_config.json").write_text(json.dumps(config, indent=2) + "\n")
         (output / "tasks.nul").write_bytes(b"".join(str(path).encode() + b"\0" for path in tasks))
         profiles = ["--agent-config", str(snapshot), "--environment-config", str(environment_snapshot)]
+        if lesson_pack is not None:
+            lesson_snapshot = snapshot.parent / "lessons.json"
+            lesson_snapshot.write_bytes(lesson_pack.read_bytes())
+            profiles += ["--lesson-pack", str(lesson_snapshot)]
+        if rsi_state is not None:
+            state_snapshot = snapshot.parent / "rsi_state.json"
+            state_snapshot.write_bytes(rsi_state.read_bytes())
+            profiles += ["--rsi-state", str(state_snapshot)]
         semaphore = asyncio.Semaphore(workers)
         active = set()
         finished = 0

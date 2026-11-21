@@ -44,10 +44,22 @@ def sha256(path):
 async def run(task: Path, output: Path | None, model: str, steps: int | None, wall: int | None,
               command_timeout: int | None = None, smoke: bool = False, *,
               agent_config: Path | None = None, model_config: Path | None = None,
-              prompt_config: Path | None = None, environment_config: Path | None = None):
+              prompt_config: Path | None = None, environment_config: Path | None = None, lesson_pack: Path | None = None,
+              rsi_state: Path | None = None):
     environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
     config = adapter.config
+    lesson_metadata = {}
+    if rsi_state is not None:
+        if lesson_pack is not None:
+            raise ValueError("Choose either --lesson-pack or --rsi-state")
+        from agent_research.optimizations.rsi_l2 import apply_state
+
+        lesson_metadata = apply_state(config, task, rsi_state, smoke=smoke)
+    if lesson_pack is not None:
+        from agent_research.optimizations.self_improvement import apply_lessons
+
+        lesson_metadata = apply_lessons(config, task, lesson_pack, smoke=smoke)
     manifest = adapter.manifest
     steps = config["agent"].get("step_limit", 30) if steps is None else steps
     wall = config["agent"].get("wall_time_limit_seconds", 1200) if wall is None else wall
@@ -76,7 +88,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
             tasks=[TaskConfig(path=task.resolve())])
         record = {"output_dir": str(output), "task": task.name, "model": model, "harness": manifest.name,
                   "agent_profile": agent_label(adapter.config_sources),
-                  "composition": check_composition(config),
+                  "composition": check_composition(config), **lesson_metadata,
                   "steps": steps, "wall_time": wall, "command_timeout": command_timeout,
                   "model_request": adapter.resolve_request_config(),
                   "config_sources": adapter.config_sources,
@@ -129,11 +141,13 @@ def main():
     add_config_arguments(p, default_agent_config=DEFAULT_HARBOR_AGENT_CONFIG)
     p.add_argument("--environment-config", type=Path,
                    help="Harbor environment YAML (JobConfig subset; default: configs/environments/harbor_docker.yaml)")
+    p.add_argument("--lesson-pack", type=Path, help="Validated L1 lesson pack")
+    p.add_argument("--rsi-state", type=Path, help="Validated RSI L2 state")
     a = p.parse_args()
     try:
         result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
                                  agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config,
-                                 environment_config=a.environment_config))
+                                 environment_config=a.environment_config, lesson_pack=a.lesson_pack, rsi_state=a.rsi_state))
     except (OSError, ValueError) as error:
         p.error(str(error))
     print(json.dumps(result, indent=2))

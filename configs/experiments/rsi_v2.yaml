@@ -1,0 +1,32 @@
+# Shared L1 protocol for all model × base harness cells.
+mechanism: online  # offline | online
+strategy: l1_l2  # l1 | l1_l2
+online:
+  batch_size: 10
+  shuffle: true
+split_ratios:
+  train: 0.6
+  dev: 0.2
+  test: 0.2
+shuffle_seed: 42
+rounds: 2
+test_round: 2
+observer:
+  max_excerpts: 8
+  max_lessons: 6
+  max_excerpt_chars: 900
+  context_tokens: 8000
+  observation_output_tokens: 1200
+  synthesis_output_tokens: 4096
+  max_evidence_ids_per_lesson: 3
+  output_retries: 2  # Additional attempts after invalid JSON/schema; transport retries are separate.
+  wall_seconds: 600
+  # Observer/synthesis reasoning mode, set separately from the subject model and coach.
+  # true = send no reasoning parameter (endpoint default); false = enable_thinking=false.
+  thinking: true
+coach:
+  steps: 8
+  wall_seconds: 600
+  command_timeout: 30
+  thinking: true
+  best_of_n: 3  # Active when coach thinking is on and effective temperature > 0.
