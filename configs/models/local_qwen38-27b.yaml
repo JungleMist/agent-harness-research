@@ -8,7 +8,7 @@ model:
   cost_tracking: ignore_errors  # local/private endpoints: ignore missing pricing; others: strict
   request_timeout: 300  # API wait per attempt; independent of command timeout
   retry:
-    retries: 20  # total attempts, including the first
+    retries: 10  # total attempts, including the first
     min_wait: 60
     max_wait: 180
 
