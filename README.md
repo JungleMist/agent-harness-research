@@ -6,6 +6,16 @@
 
 围绕固定基线 **Harbor 0.25.0 + mini-SWE-agent 2.4.6**（2026-11-04 由 0.22.0 升级） 研究 agent-harness 优化。当前阶段通过 Harbor Docker 容器运行 SpreadsheetBench-2 benchmark 试验：本地单任务、Docker smoke、单题真实运行、批量故障隔离与逐任务轨迹汇总均可用，并实现了可选的 SpreadsheetBench SWE harness baseline（见 `docs/baselines/spreadsheetbench_swe.md`）。OpenHands SDK、其余 Harness 优化方法、自定义指标及结果对比分析仍保留为空文件或空目录，不提前实现。
 
+## 研究定位：因子化的处理效应
+
+本项目研究 **agent harness 优化的处理效应如何随模型与基础 harness 变化**。模型与基础 harness 的组合构成一个实验单元（cell）。上下文管理、文档注入、RSI 经验复用，以及未来引入的每一种优化，都作为可独立启用的实验干预。核心问题是：在同一评测协议下，同一优化对不同 cell 的影响是否存在系统性差异？
+
+- **先在 cell 内估计效应。** 对同一批任务比较启用优化与对应对照，计算配对差 Δ = 指标（处理）− 指标（对照）。固定其他实验条件，并明确优化组合下的对照组。例如，估计 B 在已有 A 时的增量效应，应比较 A+B 与 A。
+- **再比较不同 cell 的 Δ。** 绝对分数提供基线水平。跨模型或 harness 的处理效应比较使用各 cell 内的配对差，并报告不确定性、失败覆盖情况和实际成本。
+- **记录剂量并隔离状态。** 有迭代次数、强度或预算等剂量参数时，预先定义取值和对照，记录 Δ 随剂量的变化。有学习状态的优化从各自声明的初始状态出发，经验与产物只在所属实验内复用。
+
+RSI 是这一研究设计的一个应用，详见 [RSI 研究提案](docs/architecture/rsi_self_improvement.md)。
+
 ## 固定基线
 
 | 组件 | 版本 / 来源 |
@@ -739,14 +749,15 @@ API schema／解析器／token 计数仅使用 bash、无辅助脚本安装、�
   `agents/mini_swe/environment.py`。summary 调用改经 Ledger 端口占用 agent 预算。产物语义不变：
   与改造前基线 smoke 产物结构比对，仅新增 composition 等字段，环境类名的溯源值变化。
 - micro（`agents/micro/`）：query → parse → execute → check → observe 循环约 130 行，全 socket，
-  绑定同一批中立模块。配置 `micro.yaml`（plain）、`micro_spreadsheetbench.yaml`（bash-only SWE）。
+  绑定同一批中立模块。保留基础 `micro.yaml`，供需要自定义 agent loop 等循环级控制的实验使用。
+  mini_swe 钩子能实现的实验统一使用 mini_swe 配置。
 - 产物：两个 harness 都输出 native chat 轨迹、ATIF `trajectory.json` 与 `agent/metrics.json`。
   指标读取顺序为 metrics.json → 任意 `agent/*.trajectory.json` → ATIF → result context，历史结果仍可读取。
 
 ```bash
 .venv/bin/python scripts/run_benchmark.py --smoke --agent-config configs/agents/micro.yaml
 .venv/bin/python scripts/run_benchmark.py --dataset datasets/spreadsheetbench-v2 \
-  --agent-config configs/agents/micro_spreadsheetbench.yaml \
+  --agent-config configs/agents/mini_swe.yaml \
   --model-config configs/models/spreadsheetbench_qwen38-27b.yaml
 ```
 
@@ -938,3 +949,79 @@ configs/environments/harbor_docker_openpyxl_docs.yaml；原默认配置保持关
 正式资料真实 Harbor Docker setup + 脚本模型 smoke 已通过，核对容器内入口、教程、API、
 许可证哈希；297 题批量入口 dry-run 通过。证据：results/openpyxl-docs-setup-validation/。
 文档准备/配置针对性测试通过，未调用真实模型、未启动完整 benchmark。
+
+## RSI L1 多轮实验
+
+`configs/experiments/rsi_v1.yaml` 默认使用 train/dev/test = 60/20/20、shuffle seed 42、
+两轮 L1 和第 2 轮 test。用 `--experiment-config` 可选择其他协议文件。切分按任务类别进行，
+字节完全相同的 `environment/input.xlsx` 放在同一组。类别大小和分组约束会使实际比例与目标比例略有不同。
+实际任务 ID、有效配置和逐题配对差写入 `run_protocol.json`。
+
+```bash
+.venv/bin/python scripts/run_rsi_experiment.py \
+  --dataset datasets/mini-dataset \
+  --agent-config configs/agents/mini_swe.yaml \
+  --experiment-config configs/experiments/rsi_v1.yaml \
+  --output results/rsi-v1-smoke --smoke
+```
+
+每轮使用上一轮 train 轨迹生成完整 lesson pack。固定 dev 逐轮和 R0 配对，固定 test 只比较 R0
+和配置指定的轮次。各轮观察记录和 lesson pack 保存在对应的 `l1_round_N/` 目录。
+
+RSI 配置将迭代机制和进化策略分成两个字段。设置 `mechanism: online` 可运行双流在线实验。
+可选 `strategy: l1` 或 `strategy: l1_l2`。`online.batch_size` 控制每批题数，`online.shuffle` 控制是否按类别
+打乱并交错排布，随机性由 `shuffle_seed` 控制。`batch_size: 1` 表示逐题更新。
+同一任务的 RSI 和 control 副本分别保存在运行目录的 `tasks/rsi/` 和 `tasks/control/`，
+各批结果和进化产物保存在 `batches/`，逐题配对结果与状态记录见 `run_protocol.json`。
+
+选择 `strategy: l1_l2` 时，L1 完成后启动独立的 mini_swe 教练 trial。
+教练继承被试模型配置，使用无网络容器和只读证据。候选可替换 lesson 列表，并增删或替换
+`inspection_guidance` 和 `verification_guidance` 两个纯文本区块。教练预算配置在 `coach`。
+宿主记录候选、决策与生效状态。候选被拒绝或返回空对象时，使用本轮 L1 lesson 并保留已有区块。
+`--smoke` 使用脚本候选。真实教练轨迹和用量随独立 trial 保存。
+
+## 2026-11-15：L2 教练失败降级与 coach thinking 参数
+
+两处 L2 协议变更，针对 2026-11-15 在线 run 中 coach trial 触发 Harbor
+`AgentTimeoutError` 导致整个实验终止的问题（见
+`results/rsi-online-l1-l2-full-20261115-102351/run_protocol.json`）。
+
+1. **coach 失败不再中断实验**。教练 trial 失败（超时、崩溃、候选缺失，即
+   `coach_trial` 抛出的 `RuntimeError`）时，`evolve_l2` 记录
+   `l2_decision.json` 的 `status: coach_failed_l1_only` 与失败原因，回退写入
+   仅含本轮 L1 lesson、保留父级区块的状态（与候选被拒路径同一语义），在线与
+   离线编排均继续后续 batch/轮次。`run_protocol.json` 的批次记录与
+   `state_after`/`state_sha256` 照常产生。Python 级启动异常（如子进程创建失败）
+   仍按基础设施错误终止。宿主侧候选校验失败（`rejected`）语义不变。
+2. **coach 模型 thinking 成为实验参数**。实验配置 `coach` 段新增必填布尔字段
+   `thinking`：`true`（默认）保持当下行为，请求不携带任何 reasoning 参数，由
+   端点 chat 模板默认值决定；`false` 经生成的 `coach_model.yaml` 注入
+   `model.thinking: false`，请求经 `extra_body.chat_template_kwargs.enable_thinking=false`
+   显式关闭 OpenAI 兼容端点的推理模式。中性池新增
+   `common/llm.py:resolve_thinking_config`，模型配置新增 `model.thinking`
+   字段（布尔或 null；null 视为未设置），mini 与 micro 两条 subject 路径
+   在构建 model_kwargs 时应用；L1 观察者与汇总请求不读取该字段。
+   `configs/experiments/rsi_v{1,2}.yaml` 已写入默认值 `thinking: true`。
+   注意：这是请求层面的推理开关，不改变教练提示词、步数与 wall-time 预算。
+
+## 2026-11-15：工具与上下文管理独立组合
+
+`configs/agents/mini_swe.yaml` 使用上游 mini-SWE 的原生 `bash`、通用提示词和
+`context_management` 扩展。该扩展独立配置 `last_n_observations`、压缩、摘要和输入预算。
+`configs/agents/spreadsheetbench_swe.yaml` 在同一 harness 上组合 `context_management` 和
+`ssb-tools`。后者只增加 `view_xlsx` 与 `submit`，提示词由该配置中的 `prompt_config` 选择。
+`configs/agents/mini_swe_harbor.yaml` 提供用于 Harbor 端到端冒烟测试的最小配置。
+
+旧 `spreadsheetbench_swe` 配置与历史快照仍可载入，新的轨迹把上下文字段写在
+`info.context_management`，工具安装信息写在 `info.ssb-tools`。摘要调用继续纳入共享调用预算和
+Harbor 用量。旧结果里的上下文和用量字段仍可读取。
+
+## RSI L2 coach 的 best-of-N
+
+教练开启 thinking 且生效温度大于零时，`coach.best_of_n` 控制每轮独立 Harbor 候选数，
+默认 3。`coach.temperature` 只覆盖教练，省略时继承模型温度。
+同温度对照可选 `configs/experiments/rsi_v2_best_of_1.yaml` 和
+`configs/experiments/rsi_v2_best_of_3.yaml`。每组使用独立输出目录。
+新 coach 快照显式传递 `chat_template_kwargs.enable_thinking`。历史单任务 launcher
+曾省略 thinking 字段，实际请求采用端点默认值。选择规则与续跑记录见
+[RSI 设计文档](docs/architecture/rsi_self_improvement.md)。

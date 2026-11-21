@@ -4,9 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status and scope
 
-Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench trials and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified.
+Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench-2 trials, RSI self-improvement experiments and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified (newest dated sections win). Read `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code; AGENTS.md mirrors this file with a fuller layout section.
 
-Many planned files are **intentionally empty**: `agents/openhands/extensions.py`, everything under `agents/openhands/`, other unimplemented `optimizations/` files, `benchmarks/metrics.py`, `scripts/compare_results.py`, `tests/integration/test_openhands.py`, and other explicitly empty placeholder configs. Model/agent/prompt profiles are implemented. `third_party/software-agent-sdk/` is a placeholder. Don't fill these in with stub or fake implementations unless asked; only the modules the README marks "已实现" (implemented) contain code.
+Research principle (AGENTS.md): every optimization (context management, documentation injection, RSI lesson reuse, future ones) is a separately selectable intervention. A cell is model × base harness; the measured quantity is the paired within-cell Δ = metric(treatment) − metric(control) on the same task IDs and protocol, compared across cells. Design the control first; for dosed methods (iterations, budget) fix dose levels and control before running.
+
+Many planned files are **intentionally empty**: `agents/openhands/extensions.py`, everything under `agents/openhands/`, `optimizations/{tool_feedback,error_recovery,trajectory_selection}.py`, `configs/agents/openhands.yaml`, `docker/agent-runner.Dockerfile`, `benchmarks/metrics.py`, `scripts/compare_results.py`, `tests/integration/test_openhands.py`, and other explicitly empty placeholder configs. Model/agent/prompt profiles are implemented. `third_party/software-agent-sdk/` is a placeholder. Don't fill these in with stub or fake implementations unless asked; only the modules the README marks "已实现" (implemented) contain code.
 
 ## Commands
 
@@ -23,15 +25,17 @@ uv run --locked pytest tests/integration/test_mini_swe.py::test_step_limit_is_no
 
 uv run --locked python scripts/run_agent.py --smoke         # offline single task (local workdir)
 uv run --locked python scripts/run_benchmark.py --smoke     # one Harbor Docker smoke trial
+uv run --locked python scripts/run_benchmark.py --dataset datasets/mini-dataset --workers N   # local Harbor dataset batch
+uv run --locked python scripts/run_rsi_experiment.py --dataset DIR --output results/RUN --experiment-config configs/experiments/rsi_v2.yaml [--resume]
 ```
 
-There's no linter or formatter configured.
+There's no linter or formatter configured. If `uv.lock` is missing, `--locked` commands fail; report it rather than silently regenerating (the current lock was regenerated 2026-10-31 and is the reference baseline).
 
 Real inference: copy `.env.example` to `.env` (`AGENT_MODEL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`), then run `scripts/run_agent.py --task ... --workdir <explicit dir> --output ...`. This runs model-generated shell commands **on the host** through the upstream `LocalEnvironment`. Real benchmarks should go through the Harbor container path.
 
 ## Architecture
 
-There are two execution paths, and both use the same unmodified upstream `DefaultAgent` loop:
+Launchers dispatch through `agents/registry.py` by `harness.name` (see Harness modularization below): `mini_swe` wraps the unmodified upstream `DefaultAgent` loop, `micro` is the project's own loop. For mini there are two execution paths:
 
 1. **Local path**: `scripts/run_agent.py` calls `MiniSweAdapter.run()` (`src/agent_research/agents/mini_swe/adapter.py`), which builds `DefaultAgent(model, LocalEnvironment, **config["agent"])` from `configs/agents/mini_swe.yaml`. The selected agent/environment YAML is composed with independent model and prompt profiles; the upstream agent receives merged options. See the newest README section for defaults.
 2. **Harbor path**: `scripts/run_benchmark.py` generates a smoke task on the fly (task.toml, docker-compose, verifier `tests/test.sh`) under the output dir and runs a Harbor `Job` with the custom agent `agent_research.benchmarks.harbor_agent:ResearchMiniSweAgent`. The mini loop runs **on the host inside the project `.venv`**, not inside the container. `HarborEnvironmentBridge` subclasses `LocalEnvironment` and forwards each synchronous `execute()` to the async Harbor `environment.exec()` with `asyncio.run_coroutine_threadsafe`. The agent loop itself runs in `asyncio.to_thread`. After the run, the native trajectory (`mini-swe-agent.trajectory.json`) is converted to ATIF `trajectory.json` with Harbor's built-in `convert_mini_swe_agent_to_atif`. Exit statuses `Submitted`, `LimitsExceeded`, and `TimeExceeded` allow verifier grading; other statuses raise.
@@ -47,6 +51,7 @@ Key details:
 
 - Versions are pinned exactly in `pyproject.toml` and `uv.lock` (Python 3.13.x). Don't upgrade dependencies or move the submodule casually, and don't edit files under `third_party/mini-swe-agent`.
 - Commits should include `.gitmodules`, the submodule gitlink, `.python-version`, and `uv.lock`.
+- Upstream LiteLLM has a known MCP-import issue (litellm#46045); in-container `harbor run -a mini-swe-agent` task images carry a `UV_CONSTRAINT` pin — see the README 2026-10-29 section before changing those Dockerfiles.
 - Everything under `results/` except `.gitkeep` is git-ignored output. Disk space on the server is tight (the root partition is ~87% full with ~239G free, checked 2026-11-04; ~96% before setup), so plan capacity before adding parallel containers or datasets.
 
 
@@ -128,17 +133,12 @@ Do not add fingerprint locks, hash checks, drift rejection or read-only config e
 source hashes remain provenance only. Dry-run writes nothing. The shell launcher is unchanged.
 
 
-## Bash-only SWE control (2026-11-02)
+## Independent tools and context management
 
-configs/agents/mini_swe.yaml now selects spreadsheetbench_swe with harness.tools: bash_only,
-matching the full SWE profile's execution/context budgets. This is an explicit user-authorized
-change from the old plain mini profile. APIs, parsers, token counting and helper installation
-must honor that switch. Full SWE defaults still provide bash/view_xlsx/submit. mini_swe prompt
-removes unavailable-tool introductions/examples and submits via the bash completion marker;
-non-SWE profiles use mini_swe_plain.yaml. Both real SWE variants require declared model token
-limits and workbook task context. Generic non-workbook smoke remains an engineering loop check,
-not evidence of the SWE ablation. Preserve independent models/prompts and upstream code.
-
+See AGENTS.md. Native Bash belongs to the mini_swe harness. The `context_management` extension
+works independently of the `ssb-tools` extension, which adds `view_xlsx` and `submit`.
+Use `mini_swe_harbor.yaml` for the minimal Harbor smoke, `mini_swe.yaml` for native Bash
+with context management, and `mini_swe_v2.yaml` for that plus observation truncation and context compaction. The SpreadsheetBench reproduction profile selects its prompt separately.
 
 ## Harness modularization (2026-11-03)
 
@@ -147,7 +147,7 @@ Harnesses (mini_swe, micro) are selected by `harness.name` in configs/agents/*.y
 ordered `extensions` list; launchers dispatch through agents/registry.py. agents/base.py,
 common/llm.py and optimizations/base.py are now implemented. common/, optimizations/, tools/ and
 benchmarks/ must not import minisweagent or a harness package; mini's upstream translation lives
-in agents/mini_swe/environment.py. micro configs: micro.yaml, micro_spreadsheetbench.yaml.
+in agents/mini_swe/environment.py. Use mini_swe for experiments its hooks can express. micro.yaml is the base for experiments requiring loop-level control.
 Keep tests/unit/test_module_parity.py and test_composition.py passing.
 
 
@@ -198,3 +198,32 @@ into config_snapshot/documentation; relative source paths resolve against the en
 No task/image/dependency edits, automatic downloads or run locks. Source content is caller supplied.
 See docs/experiments/openpyxl_documentation.md and tests/unit/test_documentation_setup.py;
 RUN_DOCKER_TESTS=1 tests/integration/test_documentation_setup_docker.py covers both harnesses.
+
+
+## Model output cap enforcement (2026-11-04)
+
+`model.max_output_tokens` is sent as `max_tokens` on every main-call request for all providers
+(setdefault in `ChatTransport.request`, `SpreadsheetModel._request`, `CredentialSafeLitellmModel._request`);
+explicit per-call caps (summary requests) win; undeclared fields send no cap. Output-token conditions
+differ from pre-2026-11-04 runs. `model.thinking` (bool/null) is applied by `common/llm.py:resolve_thinking_config`.
+
+
+## RSI self-improvement (2026-11-16)
+
+Proposal: docs/architecture/rsi_self_improvement.md. Orchestration in `benchmarks/rsi_online.py`;
+lesson packs/L2 coach/observer/tool-error taxonomy in `optimizations/self_improvement.py` and
+`optimizations/rsi_{schema,observer,l2,tool_errors}.py`. Protocols: `configs/experiments/rsi_v{1,2}.yaml`
+(train/dev/test split by task category, `strategy: l1|l1_l2`, `mechanism: offline|online`).
+Learned state is scoped to its experiment; each cell starts from its declared initial state.
+Observer format/schema failures use bounded retries, keep raw attempts, and on exhaustion retain the
+previous strategy with an explicit `failed_retained_previous` record — never interrupt online evaluation
+or report it as a successful update. `--resume` (online only) reuses completed streams and validated
+observer calls; append effective resume config instead of mixing budget changes into the original
+protocol. Partial streams without complete summaries need separate task-level recovery, never implicit reruns.
+
+
+## Observation truncation (2026-11-16)
+
+`context_management.observation_truncation` is disabled when omitted. It truncates outbound tool
+messages only; full task-local outputs and raw trajectory data are preserved.
+See docs/architecture/observation_truncation.md and tests/unit/test_observation.py.
