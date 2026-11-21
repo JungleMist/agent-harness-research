@@ -74,9 +74,8 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
             agents=[AgentConfig(import_path=harbor_agent_import_path(manifest.name),
                                 model_name=model, kwargs={"config_path": str(config_path), "smoke": smoke})],
             tasks=[TaskConfig(path=task.resolve())])
-        # `harness` keeps its historical label: the first extension, else the Harbor agent name.
-        label = config["extensions"][0]["name"] if config["extensions"] else manifest.harbor_agent_name
-        record = {"output_dir": str(output), "task": task.name, "model": model, "harness": label,
+        record = {"output_dir": str(output), "task": task.name, "model": model, "harness": manifest.name,
+                  "agent_profile": agent_label(adapter.config_sources),
                   "composition": check_composition(config),
                   "steps": steps, "wall_time": wall, "command_timeout": command_timeout,
                   "model_request": adapter.resolve_request_config(),

@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 import yaml
-from agent_research.agents.registry import DEFAULT_HARNESS, EXTENSIONS, HARNESSES, extension_manifest
+from agent_research.agents.registry import DEFAULT_HARNESS, EXTENSIONS, HARNESSES
 from agent_research.common.paths import ROOT
 from agent_research.common.llm import resolve_sampling_config
 from agent_research.prompts import TEMPLATE_FIELDS, apply_prompts, load_prompts, validate_prompts
@@ -13,7 +13,8 @@ DEFAULT_AGENT_CONFIG = ROOT / "configs/agents/mini_swe.yaml"
 DEFAULT_HARBOR_AGENT_CONFIG = ROOT / "configs/agents/mini_swe_harbor.yaml"
 DEFAULT_MODEL_CONFIG = ROOT / "configs/models/local_qwen38-27b.yaml"
 DEFAULT_PROMPT_CONFIG = ROOT / "configs/prompts/mini_swe_plain.yaml"
-AGENT_KEYS = {"agent", "environment", "model", "harness", "extensions", "prompts"}
+AGENT_KEYS = {"agent", "environment", "model", "harness", "extensions", "prompts", "prompt_config"}
+LEGACY_SPREADSHEET = "spreadsheetbench_swe"
 
 
 def _mapping(path: Path) -> dict:
@@ -32,13 +33,13 @@ def normalize_composition(data: dict) -> tuple[dict, list]:
     """One agent YAML = one harness + ordered extensions.
 
     Legacy profiles and snapshots named the SpreadsheetBench extension as `harness.name`;
-    they are read as the default harness plus that extension. No harness means the default.
+    translate that bundle to the default harness and the selected independent extensions.
     """
     harness = deepcopy(data.get("harness") or {"name": DEFAULT_HARNESS})
     extensions = deepcopy(data.get("extensions"))
     if not isinstance(harness, dict):
         raise ValueError("harness must be a mapping with a name")
-    if harness.get("name") in EXTENSIONS and harness.get("name") not in HARNESSES and extensions is None:
+    if harness.get("name") == LEGACY_SPREADSHEET and extensions is None:
         extensions = [harness]
         harness = {"name": DEFAULT_HARNESS}
     if harness.get("name") not in HARNESSES:
@@ -46,6 +47,21 @@ def normalize_composition(data: dict) -> tuple[dict, list]:
     extensions = extensions or []
     if not isinstance(extensions, list) or not all(isinstance(item, dict) for item in extensions):
         raise ValueError("extensions must be a list of mappings with a name")
+    normalized = []
+    for item in extensions:
+        if item.get("name") != LEGACY_SPREADSHEET:
+            normalized.append(item)
+            continue
+        options = dict(item)
+        options.pop("name")
+        tools = options.pop("tools", "spreadsheet")
+        timeouts = options.pop("max_consecutive_execution_timeouts", 3)
+        if tools not in ("spreadsheet", "bash_only") or type(timeouts) is not int or timeouts != 3:
+            raise ValueError("Invalid legacy SpreadsheetBench extension settings")
+        normalized.append({"name": "context_management", **options})
+        if tools == "spreadsheet":
+            normalized.append({"name": "ssb-tools"})
+    extensions = normalized
     names = [item.get("name") for item in extensions]
     for name in names:
         if name not in EXTENSIONS:
@@ -53,6 +69,20 @@ def normalize_composition(data: dict) -> tuple[dict, list]:
     if len(set(names)) != len(names):
         raise ValueError("Each extension may be selected only once")
     return harness, extensions
+
+
+def legacy_prompt_defaults(data: dict) -> tuple[Path | None, dict]:
+    """Prompt defaults implied by a legacy SpreadsheetBench bundle, translated with it.
+
+    Returns the default prompt profile and prompts to fill when absent; (None, {}) otherwise.
+    """
+    items = [data.get("harness") or {}, *(data.get("extensions") or [])]
+    legacy = next((item for item in items if isinstance(item, dict) and item.get("name") == LEGACY_SPREADSHEET), None)
+    if legacy is None:
+        return None, {}
+    name = "mini_swe" if legacy.get("tools") == "bash_only" else LEGACY_SPREADSHEET
+    summary = load_prompts(ROOT / f"configs/prompts/{LEGACY_SPREADSHEET}.yaml")["summary_instruction"]
+    return ROOT / f"configs/prompts/{name}.yaml", {"summary_instruction": summary}
 
 
 def normalize_command_timeout(data: dict) -> dict:
@@ -97,9 +127,9 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
     data = _mapping(agent_path)
     if "agent" not in data or set(data) - AGENT_KEYS:
         raise ValueError("agent config requires agent and optional harness/extensions/legacy environment/model mappings")
-    if not all(isinstance(data[key], dict) for key in data if key != "extensions"):
+    if not all(isinstance(data[key], dict) for key in data if key not in {"extensions", "prompt_config"}):
         raise ValueError("agent, environment and model must be mappings")
-    config = {key: value for key, value in deepcopy(data).items() if key != "environment"}
+    config = {key: value for key, value in deepcopy(data).items() if key not in {"environment", "prompt_config"}}
     config["agent"] = normalize_command_timeout(data)
     config["harness"], config["extensions"] = normalize_composition(data)
     sources = {"agent": _source(agent_path)}
@@ -113,13 +143,15 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
     else:
         sources["model"] = _source(agent_path, inline=True)
     config["model"].update(resolve_sampling_config(config["model"]))
+    configured_prompt = data.get("prompt_config")
+    if configured_prompt is not None and (not isinstance(configured_prompt, str) or not configured_prompt.strip()):
+        raise ValueError("agent config prompt_config must name a prompt YAML")
+    legacy_prompt, legacy_fill = legacy_prompt_defaults(data)
     inline = data.get("prompts") or {field: data["agent"][field] for field in TEMPLATE_FIELDS if field in data["agent"]}
     if prompt_config is not None or not TEMPLATE_FIELDS <= set(inline):
-        default_prompt = DEFAULT_PROMPT_CONFIG
-        for item in config["extensions"]:
-            chooser = extension_manifest(item["name"]).default_prompt
-            if chooser is not None and chooser(item):
-                default_prompt = ROOT / chooser(item)
+        default_prompt = legacy_prompt or DEFAULT_PROMPT_CONFIG
+        if configured_prompt is not None:
+            default_prompt = agent_path.parent / Path(configured_prompt).expanduser()
         prompt_path = Path(prompt_config or default_prompt).expanduser().resolve()
         prompts = load_prompts(prompt_path)
         if prompt_config is None:
@@ -128,6 +160,7 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
     else:
         prompts = inline
         sources["prompts"] = _source(agent_path, inline=True)
+    prompts = legacy_fill | prompts
     config["agent"] = apply_prompts(config["agent"], prompts)
     if set(prompts) - TEMPLATE_FIELDS:
         config["prompts"] = validate_prompts(prompts)

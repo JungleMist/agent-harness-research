@@ -11,7 +11,7 @@ import uuid
 import pytest
 import yaml
 from agent_research.agents.mini_swe.adapter import ROOT
-from agent_research.agents.mini_swe.extensions import SpreadsheetModel, ScriptedSpreadsheetModel
+from agent_research.agents.mini_swe.extensions import ComposedModel, ScriptedComposedModel
 from agent_research.benchmarks.harbor_agent import ResearchMiniSweAgent
 from harbor.models.agent.context import AgentContext
 from harbor.models.trajectories import Trajectory
@@ -20,14 +20,14 @@ TASK="Repair the workbook.\n\nInput workbook: `/input.xlsx`.\nSave the completed
 
 
 def test_summary_usage_reaches_harbor_and_atif_totals(tmp_path,monkeypatch):
-    monkeypatch.setattr(SpreadsheetModel,"count_tokens",lambda self,items:sum(len(str(x.get("content",""))) for x in items))
-    original=ScriptedSpreadsheetModel._request
+    monkeypatch.setattr(ComposedModel,"count_tokens",lambda self,items:sum(len(str(x.get("content",""))) for x in items))
+    original=ScriptedComposedModel._request
     def request(self,messages,**kwargs):
         result=original(self,messages,**kwargs)
         if kwargs.get("_summary"):
             result.usage.prompt_tokens=11;result.usage.completion_tokens=4;result.usage.total_tokens=15
         return result
-    monkeypatch.setattr(ScriptedSpreadsheetModel,"_request",request)
+    monkeypatch.setattr(ScriptedComposedModel,"_request",request)
     model=tmp_path/"model.yaml"
     model.write_text(yaml.safe_dump({"model":{"name":"openai/test","max_input_tokens":10000,"max_output_tokens":4000}}))
     class Environment:
@@ -42,11 +42,11 @@ def test_summary_usage_reaches_harbor_and_atif_totals(tmp_path,monkeypatch):
         await agent.setup(env);await agent.run(TASK,env,context)
         native=json.loads((tmp_path/"logs/mini-swe-agent.trajectory.json").read_text())
         atif=Trajectory.model_validate_json((tmp_path/"logs/trajectory.json").read_text())
-        summaries=native["info"]["baseline"]["summary_usage"]
+        summaries=native["info"]["context_management"]["summary_usage"]
         assert summaries and context.n_input_tokens==len(summaries)*11 and context.n_output_tokens==len(summaries)*4
         assert atif.final_metrics.total_prompt_tokens==context.n_input_tokens
         assert atif.final_metrics.total_completion_tokens==context.n_output_tokens
-        assert atif.extra["baseline"]["context_compaction"]
+        assert atif.extra["context_management"]["context_compaction"]
         assert context.metadata["summary_calls"]==len(summaries)
     asyncio.run(run())
 
@@ -74,4 +74,4 @@ def test_real_harbor_spreadsheet_tools_and_submission():
     assert any("Data range:" in m["content"] for m in observations)
     assert list((trials[0].parent/"artifacts/workbooks").glob("*.xlsx"))
     Trajectory.model_validate_json((trials[0].parent/"agent/trajectory.json").read_text())
-    assert json.loads((output/"run_protocol.json").read_text())["harness"]=="spreadsheetbench_swe"
+    assert json.loads((output/"run_protocol.json").read_text())["harness"]=="mini_swe"

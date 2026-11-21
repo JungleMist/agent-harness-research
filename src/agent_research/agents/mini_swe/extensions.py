@@ -1,58 +1,57 @@
-"""mini translation of the SpreadsheetBench SWE extension (optimizations/spreadsheetbench.py).
-
-DefaultAgent.run, parsing bookkeeping, save and exception machinery remain upstream.
-The query hook and model/environment interfaces bind the neutral context pipeline,
-tools and observation templates; the agent is the summary-call Ledger.
-"""
+"""Bind independent tools, context management and prompts to mini-SWE hooks."""
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 import logging
 import time
 
 import litellm
 
 from minisweagent.agents.default import DefaultAgent
-from minisweagent.exceptions import LimitsExceeded, TimeExceeded
+from minisweagent.exceptions import FormatError, LimitsExceeded, TimeExceeded
 from minisweagent.models import GLOBAL_MODEL_STATS
+from minisweagent.models.litellm_model import BASH_TOOL
 
 from agent_research.agents.mini_swe.adapter import CredentialSafeLitellmModel
-from agent_research.agents.mini_swe.spreadsheet_tools import RESOURCE_ROOT, parse_actions
 from agent_research.common.llm import count_tokens
-from agent_research.common.smoke import SMOKE_SUMMARY, resolve_smoke_call, scripted_response, spreadsheet_smoke_calls
+from agent_research.common.smoke import SMOKE_COMMANDS, SMOKE_SUMMARY, resolve_smoke_call, scripted_response, spreadsheet_smoke_calls
 from agent_research.optimizations.context_management import (
-    ContextPipeline, ContextWindowExceededError, CostLimitExceededError, summary_usage_entry,
+    ContextManagementConfig, ContextPipeline, ContextWindowExceededError, CostLimitExceededError, context_provenance,
+    input_limit, summary_usage_entry,
 )
-from agent_research.optimizations.spreadsheetbench import SpreadsheetHarnessConfig
-from agent_research.tools.spreadsheet import render_observations, tool_schemas
-
-__all__ = ["SpreadsheetHarnessConfig", "SpreadsheetModel", "SpreadsheetAgent", "ScriptedSpreadsheetModel"]
+from agent_research.prompts import render_observations
+from agent_research.tools.function_calls import ParseError, parse_function_call
 
 
-class SpreadsheetModel(CredentialSafeLitellmModel):
-    def __init__(self, *, harness, prompts, max_input_tokens, max_output_tokens, **kwargs):
-        for name, value in (("max_input_tokens", max_input_tokens), ("max_output_tokens", max_output_tokens)):
-            if type(value) is not int or value <= (2 if name == "max_input_tokens" else 0):
-                raise ValueError(f"Spreadsheet baseline requires model.{name} in the selected model YAML")
-        self.harness = SpreadsheetHarnessConfig.model_validate(harness)
-        self.tools = tool_schemas(self.harness.tools)
-        self.prompts = deepcopy(prompts)
-        super().__init__(max_output_tokens=max_output_tokens, **kwargs)
+class ComposedModel(CredentialSafeLitellmModel):
+    def __init__(self, *, context_options=None, ssb_tools=False, prompts=None, max_input_tokens=None, **kwargs):
+        super().__init__(**kwargs)
+        self.tools = [deepcopy(BASH_TOOL)]
+        if ssb_tools:
+            from agent_research.tools.spreadsheet import tool_schemas
+            self.tools = tool_schemas(BASH_TOOL)
+        self.ssb_tools = ssb_tools
+        self.prompts = deepcopy(prompts or {})
         self.max_input_tokens = max_input_tokens
-        self.ledger = None  # The agent's shared call/cost budget.
+        self.ledger = None
         self.summary_usage = []
         self.context_requests = []
         self.summary_costs = []
-        self.pipeline = ContextPipeline(last_n=self.harness.last_n_observations,
-            compaction=self.harness.context_compaction, max_input_tokens=max_input_tokens,
-            count_tokens=lambda history: self.count_tokens(history),
-            summarize=lambda prompt, limit: self.summarize_context(prompt, limit),
-            logger=logging.getLogger(__name__), summary_instruction=prompts.get("summary_instruction"))
-        self.context = self.pipeline.compactor
+        self.context_options = ContextManagementConfig.model_validate(context_options) if context_options is not None else None
+        self.pipeline = None
+        if self.context_options is not None:
+            self.max_input_tokens = input_limit({"max_input_tokens": self.max_input_tokens})
+            self.pipeline = ContextPipeline(
+                last_n=self.context_options.last_n_observations,
+                compaction=self.context_options.context_compaction, max_input_tokens=max_input_tokens,
+                count_tokens=lambda history: self.count_tokens(history), summarize=self.summarize_context,
+                logger=logging.getLogger(__name__), summary_instruction=self.prompts.get("summary_instruction"), observation_truncation=self.context_options.observation_truncation)
+        self.context = self.pipeline.compactor if self.pipeline else None
 
     def _request(self, messages, **kwargs):
         summary = kwargs.pop("_summary", False)
+        if not summary and not self.ssb_tools:
+            return super()._request(messages, **kwargs)
         options = self.config.model_kwargs | kwargs
         if summary:
             options.pop("tools", None)
@@ -66,7 +65,18 @@ class SpreadsheetModel(CredentialSafeLitellmModel):
         return litellm.completion(model=self.config.model_name, messages=messages, **options)
 
     def _parse_actions(self, response):
-        return parse_actions(response, self.prompts.get("format_error_template"), tools=self.tools)
+        template = self.prompts.get("format_error_template")
+        if self.ssb_tools:
+            from agent_research.agents.mini_swe.spreadsheet_tools import parse_actions
+            return parse_actions(response, template, tools=self.tools)
+        if template is None:
+            return super()._parse_actions(response)
+        try:
+            call_id, name, args = parse_function_call(response, self.tools, template)
+        except ParseError as error:
+            raise FormatError({"role": "user", "content": str(error),
+                               "extra": {"interrupt_type": "FormatError"}}) from None
+        return [{"command": args["command"], "tool_call_id": call_id, "tool": name, "arguments": args}]
 
     def _prepare_messages_for_api(self, messages):
         # SWE-only tags are needed by the compactor, but are never sent to the API.
@@ -77,9 +87,11 @@ class SpreadsheetModel(CredentialSafeLitellmModel):
         return count_tokens(self.config.model_name, self._prepare_messages_for_api(history), self.tools)
 
     def prepare_context(self, messages):
-        return self.pipeline.prepare(messages)
+        return self.pipeline.prepare(messages) if self.pipeline else messages
 
     def query(self, messages, **kwargs):
+        if self.pipeline is None:
+            return super().query(messages, **kwargs)
         current = messages
         for attempt in range(2):
             prepared = self._prepare_messages_for_api(current)
@@ -109,22 +121,31 @@ class SpreadsheetModel(CredentialSafeLitellmModel):
         return content
 
     def format_observation_messages(self, message, outputs, template_vars=None):
-        return render_observations(self.prompts, message, outputs, template_vars)
+        if "next_step_template" in self.prompts:
+            return render_observations(self.prompts, message, outputs, template_vars)
+        return super().format_observation_messages(message, outputs, template_vars)
 
     def serialize(self):
         result = super().serialize()
-        result["info"]["baseline"] = {"name":"spreadsheetbench_swe",
-            "configuration":self.harness.model_dump(), "context_compaction":self.context.events if self.context else [],
-            "context_requests":deepcopy(self.context_requests), "summary_usage":deepcopy(self.summary_usage),
-            "max_input_tokens":self.max_input_tokens,"max_output_tokens":self.max_output_tokens,
-            "source":json.loads((RESOURCE_ROOT/"provenance.json").read_text())}
+        if self.pipeline:
+            result["info"]["context_management"] = {
+                "configuration": self.context_options.model_dump(),
+                "context_compaction": self.context.events if self.context else [],
+                "observation_truncation": deepcopy(self.pipeline.truncator.events),
+                "context_requests": deepcopy(self.context_requests),
+                "summary_usage": deepcopy(self.summary_usage),
+                "max_input_tokens": self.max_input_tokens,
+                "max_output_tokens": self.max_output_tokens,
+                "source": context_provenance(),
+            }
         return result
 
 
-class SpreadsheetAgent(DefaultAgent):
-    """Override the supported query hook; use upstream run/step and raw history storage."""
-    def __init__(self,model,env,**kwargs):
-        super().__init__(model,env,**kwargs)
+class ContextAgent(DefaultAgent):
+    """Bind the context pipeline to the upstream query hook and call budget."""
+
+    def __init__(self, model, env, **kwargs):
+        super().__init__(model, env, **kwargs)
         model.ledger = self
 
     # Ledger socket: summary requests share the agent call/cost budget.
@@ -163,17 +184,21 @@ class SpreadsheetAgent(DefaultAgent):
         return message
 
 
-class ScriptedSpreadsheetModel(SpreadsheetModel):
-    """Deterministic tool-use smoke, never evidence of spreadsheet-solving ability."""
-    def __init__(self, *, task_context, **kwargs):
-        self.calls = spreadsheet_smoke_calls(task_context, (kwargs.get("harness") or {}).get("tools", "spreadsheet"))
-        self.sequence = 0
-        super().__init__(**kwargs)
+class ScriptedComposedModel(ComposedModel):
+    """Deterministic engineering smoke with the selected tools and context."""
 
-    def _request(self,messages,**kwargs):
+    def __init__(self, *, task_context, **kwargs):
+        super().__init__(**kwargs)
+        self.calls = (spreadsheet_smoke_calls(task_context, "spreadsheet" if self.ssb_tools else "bash_only")
+                      if task_context else iter(("bash", {"command": command}) for command in SMOKE_COMMANDS))
+        self.prefix = "ssb-smoke-" if task_context else "smoke-"
+        self.thought = "Engineering smoke tool check." if task_context else "Deterministic engineering smoke test."
+        self.sequence = 0
+
+    def _request(self, messages, **kwargs):
         if kwargs.get("_summary"):
             return scripted_response(self.config.model_name, content=SMOKE_SUMMARY, summary=True)
-        name,args=next(self.calls)
-        self.sequence+=1
+        name, args = next(self.calls)
+        self.sequence += 1
         return scripted_response(self.config.model_name, call=(name, resolve_smoke_call(name, args, messages)),
-                                 call_id=f"ssb-smoke-{self.sequence}", content="Engineering smoke tool check.")
+                                 call_id=f"{self.prefix}{self.sequence}", content=self.thought)

@@ -1,4 +1,4 @@
-# Preserve the existing Harbor launcher defaults; CLI budgets override explicitly.
+# Minimal agent profile for Harbor integration smoke; CLI budgets override explicitly.
 agent:
   step_limit: 30
   cost_limit: 0

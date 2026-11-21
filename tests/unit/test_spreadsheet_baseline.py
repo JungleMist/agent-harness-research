@@ -8,12 +8,16 @@ import yaml
 from litellm import ModelResponse
 from agent_research.agents.mini_swe.adapter import ROOT, MiniSweAdapter
 from agent_research.common.config import extension_options
-from agent_research.agents.mini_swe.extensions import SpreadsheetModel, SpreadsheetAgent
-from agent_research.agents.mini_swe.spreadsheet_tools import TOOLS, SpreadsheetEnvironment, parse_actions
+from agent_research.agents.mini_swe.extensions import ComposedModel, ContextAgent
+from agent_research.agents.mini_swe.spreadsheet_tools import SpreadsheetEnvironment, parse_actions
 from agent_research.optimizations.context_management import ContextCompactor, ContextCompactionConfig, ContextWindowExceededError, CostLimitExceededError, last_n_observations
 from agent_research.prompts.spreadsheetbench import task_context
 from minisweagent.environments.local import LocalEnvironment
 from minisweagent.exceptions import FormatError, TimeExceeded
+from minisweagent.models.litellm_model import BASH_TOOL
+from agent_research.tools.spreadsheet import tool_schemas
+
+TOOLS = tool_schemas(BASH_TOOL)
 
 TASK="Repair the visible workbook.\n\nInput workbook: `/input.xlsx`.\nSave the completed workbook to `/output/result.xlsx`.\n"
 
@@ -27,10 +31,10 @@ def response(name="bash",args=None,n=1):
 
 def model(**overrides):
     adapter=MiniSweAdapter(ROOT/"configs/agents/spreadsheetbench_swe.yaml",model_config_path=ROOT/"configs/models/spreadsheetbench_qwen38-27b.yaml")
-    options=dict(harness=extension_options(adapter.config,"spreadsheetbench_swe"),prompts=adapter.config["prompts"],max_input_tokens=32000,max_output_tokens=4000,
+    options=dict(context_options=extension_options(adapter.config,"context_management"),ssb_tools=True,prompts=adapter.config["prompts"],max_input_tokens=32000,max_output_tokens=4000,
                  model_name="openai/test",api_key="test-key-do-not-serialize",cost_tracking="ignore_errors",
                  model_kwargs={"api_base":"http://localhost/v1","timeout":17,"num_retries":0})
-    return SpreadsheetModel(**(options|overrides))
+    return ComposedModel(**(options|overrides))
 
 
 def count(items):return sum(len(str(item.get("content",""))) for item in items)
@@ -46,13 +50,13 @@ def history(n=8,size=2000):
 
 @pytest.mark.parametrize("name,args,n",[("bash",{},1),("unknown",{},1),("bash",{"command":"true"},2),("bash",{"command":"true"},0),("view_xlsx",{"file_path":"a.xlsx","start_row":True},1),("submit",{"file":"a.xlsx"},1)])
 def test_function_contract_rejects_ambiguous_or_invalid_calls(name,args,n):
-    with pytest.raises(FormatError):parse_actions(response(name,args,n))
+    with pytest.raises(FormatError):parse_actions(response(name,args,n), tools=TOOLS)
 
 
 def test_tool_schemas_and_shell_argument_quoting():
     assert [t["function"]["name"] for t in TOOLS]==["bash","submit","view_xlsx"]
     path="/tmp/a; touch SHOULD_NOT_EXIST.xlsx"
-    action=parse_actions(response("view_xlsx",{"file_path":path,"mode":"content","sheet":"A B","start_row":1,"end_row":5}))[0]
+    action=parse_actions(response("view_xlsx",{"file_path":path,"mode":"content","sheet":"A B","start_row":1,"end_row":5}), tools=TOOLS)[0]
     assert shlex.split(action["command"])==["view_xlsx",path,"content","A B","1","5"]
     assert action["tool_call_id"]=="call-0"
 
@@ -103,6 +107,7 @@ def test_summary_failure_is_marked_but_budget_abort_is_not_swallowed():
     c.reset();c.summarize=abort
     with pytest.raises(CostLimitExceededError):c.prepare(history())
     assert c.covered_steps==0
+    assert c.events == [{"reason": "trigger", "before_tokens": count(history())}]
 
 
 def test_summary_transport_has_no_tools_and_does_not_serialize_key(monkeypatch):
@@ -119,6 +124,7 @@ def test_summary_transport_has_no_tools_and_does_not_serialize_key(monkeypatch):
     m.query([{"role":"user","content":"task","message_type":"observation","extra":{"metadata":"not sent"}}])
     assert m.summarize_context("summarize",1200)=="remember input.xlsx A1"
     assert [t["function"]["name"] for t in requests[0]["tools"]]==["bash","submit","view_xlsx"]
+    assert requests[0]["tools"][0] == BASH_TOOL
     assert requests[0]["max_tokens"]==4000
     assert "extra" not in requests[0]["messages"][0] and "message_type" not in requests[0]["messages"][0]
     assert "tools" not in requests[1] and "tool_choice" not in requests[1] and requests[1]["max_tokens"]==1200
@@ -150,13 +156,13 @@ class FakeEnvironment(LocalEnvironment):
 
 
 def test_upstream_run_loop_preserves_trace_and_counts_summary_calls(tmp_path,monkeypatch):
-    monkeypatch.setattr(SpreadsheetModel,"count_tokens",lambda self,h:count(h))
+    monkeypatch.setattr(ComposedModel,"count_tokens",lambda self,h:count(h))
     path=tmp_path/"model.yaml"
     path.write_text(yaml.safe_dump({"model":{"name":"openai/test","base_url":"http://localhost/v1","max_input_tokens":10000,"max_output_tokens":4000}}))
     adapter=MiniSweAdapter(ROOT/"configs/agents/spreadsheetbench_swe.yaml",model_config_path=path)
     result,data=adapter.run(TASK,workdir=tmp_path,output=tmp_path/"trajectory.json",smoke=True,environment=FakeEnvironment())
     assert result["exit_status"]=="Submitted"
-    baseline=data["info"]["baseline"]
+    baseline=data["info"]["context_management"]
     assert baseline["summary_usage"] and baseline["context_compaction"]
     actions=[m for m in data["messages"] if m.get("role")=="assistant"]
     assert data["info"]["model_stats"]["api_calls"]==len(actions)+len(baseline["summary_usage"])
@@ -169,7 +175,7 @@ def test_upstream_run_loop_preserves_trace_and_counts_summary_calls(tmp_path,mon
 
 
 def test_summary_calls_use_the_shared_agent_budget():
-    m=model();agent=SpreadsheetAgent(m,FakeEnvironment(),system_template="s",instance_template="{{ task }}",step_limit=2)
+    m=model();agent=ContextAgent(m,FakeEnvironment(),system_template="s",instance_template="{{ task }}",step_limit=2)
     agent.reserve_summary_call();agent.reserve_summary_call()
     assert agent.n_calls==2
     with pytest.raises(CostLimitExceededError):agent.reserve_summary_call()
@@ -189,12 +195,52 @@ def test_consecutive_timeouts_exit_and_success_resets_the_counter():
 
 
 def test_scripted_smoke_uses_listed_sheet_before_optional_row_bounds():
-    from agent_research.agents.mini_swe.extensions import ScriptedSpreadsheetModel
+    from agent_research.agents.mini_swe.extensions import ScriptedComposedModel
     selected=model()
-    scripted=ScriptedSpreadsheetModel(task_context=task_context(TASK),harness=selected.harness.model_dump(),
+    scripted=ScriptedComposedModel(task_context=task_context(TASK),context_options=selected.context_options.model_dump(),ssb_tools=True,
         prompts=selected.prompts,max_input_tokens=32000,max_output_tokens=4000,
         model_name="openai/harness-smoke",cost_tracking="ignore_errors")
     scripted._request([])
     result=scripted._request([{"role":"tool","content":"<observation>Loading workbook: /input.xlsx\nSheets: ['A B']</observation>"}])
     args=json.loads(result.choices[0].message.tool_calls[0].function.arguments)
     assert args["sheet"]=="A B" and args["start_row"]==1 and args["end_row"]==5
+
+
+def test_compaction_keeps_complete_multi_tool_turns():
+    calls = [{"id": call_id, "function": {"name": "bash", "arguments": "{}"}}
+             for call_id in ("a", "b")]
+    raw = history(5)
+    raw[2]["tool_calls"] = calls
+    raw[3]["tool_call_id"] = "a"
+    raw.insert(4, {"role": "tool", "tool_call_id": "b", "content": "second tool result",
+                   "message_type": "observation"})
+    original = deepcopy(raw)
+    summaries = []
+
+    def summarize(prompt, limit):
+        summaries.append(prompt)
+        return "memory"
+
+    compactor = ContextCompactor(
+        ContextCompactionConfig(enabled=True), 10000, count, summarize, logging.getLogger("test"))
+    for output in (compactor.prepare(raw), compactor.emergency(raw, 500)):
+        call_ids = {call["id"] for item in output for call in item.get("tool_calls", [])}
+        assert call_ids == {item["tool_call_id"] for item in output if item["role"] == "tool"}
+        assert {"a", "b"}.isdisjoint(call_ids)
+    assert len(summaries) == 1 and "second tool result" in summaries[0]
+    assert raw == original
+
+
+def test_ssb_tools_can_run_without_context_management(tmp_path):
+    profile = yaml.safe_load((ROOT / "configs/agents/spreadsheetbench_swe.yaml").read_text())
+    profile.pop("prompt_config")
+    profile["extensions"] = [{"name": "ssb-tools"}]
+    path = tmp_path / "agent.yaml"
+    path.write_text(yaml.safe_dump(profile))
+    adapter = MiniSweAdapter(path, prompt_config_path=ROOT / "configs/prompts/spreadsheetbench_swe.yaml")
+    result, data = adapter.run(TASK, workdir=tmp_path, output=tmp_path / "trace.json",
+                               smoke=True, environment=FakeEnvironment())
+    assert result["exit_status"] == "Submitted"
+    assert "ssb-tools" in data["info"] and "context_management" not in data["info"]
+    assert {call["function"]["name"] for msg in data["messages"]
+            for call in msg.get("tool_calls", [])} == {"bash", "submit", "view_xlsx"}

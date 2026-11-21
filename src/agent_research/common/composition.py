@@ -8,7 +8,9 @@ def check_composition(config: dict) -> dict:
     harness = harness_manifest(config["harness"]["name"])
     extensions = [extension_manifest(item["name"]) for item in config.get("extensions", [])]
     problems = []
-    for module in extensions:
+    for options, module in zip(config.get("extensions", []), extensions, strict=True):
+        if module.validate_options is not None:
+            module.validate_options(options)
         missing = sorted(module.requires - harness.provides)
         if missing:
             problems.append(f"extension {module.name!r} requires {', '.join(missing)}")

@@ -6,8 +6,10 @@ which supplies task/environment/model variables at runtime.
 from copy import deepcopy
 from pathlib import Path
 
+import time
+
 import yaml
-from jinja2 import Environment, TemplateSyntaxError
+from jinja2 import Environment, StrictUndefined, Template, TemplateSyntaxError, meta
 
 TEMPLATE_FIELDS = {"system_template", "instance_template"}
 OPTIONAL_FIELDS = {"next_step_template", "next_step_no_output_template",
@@ -29,6 +31,9 @@ def validate_prompts(prompts: dict) -> dict:
             Environment().parse(value)
         except TemplateSyntaxError as error:
             raise ValueError(f"Invalid prompts.{field}: {error}") from error
+    observations = {"next_step_template", "next_step_no_output_template", "next_step_truncated_observation_template"}
+    if observations & prompts.keys() and not observations <= prompts.keys():
+        raise ValueError("Observation formatting requires the normal, empty and truncated templates")
     return deepcopy(prompts)
 
 
@@ -44,3 +49,36 @@ def apply_prompts(agent: dict, prompts: dict) -> dict:
     """Return fresh options; selecting prompts replaces both upstream templates."""
     validated = validate_prompts(prompts)
     return deepcopy(agent) | {field: validated[field] for field in TEMPLATE_FIELDS}
+
+
+def task_variables(prompts: dict, task: str) -> dict[str, str]:
+    """Resolve the workbook variables only for prompts that request them."""
+    parser = Environment()
+    workbook_fields = {"spreadsheet_path", "output_path"}
+    for key in ("system_template", "instance_template"):
+        template = prompts.get(key, "")
+        if workbook_fields & meta.find_undeclared_variables(parser.parse(template)):
+            from agent_research.prompts.spreadsheetbench import task_context
+            return task_context(task)
+    return {}
+
+
+def render_observations(prompts: dict, message: dict, outputs: list[dict], template_vars: dict | None = None) -> list[dict]:
+    """Render configured observations while preserving raw tool output."""
+    rendered = []
+    for action, output in zip(message.get("extra", {}).get("actions", []), outputs):
+        text = output.get("output", "")
+        maximum = prompts.get("max_observation_length", 10000)
+        if not text.strip():
+            template = prompts["next_step_no_output_template"]
+        elif len(text) > maximum and not output.get("extra", {}).get("observation_artifact"):
+            template = prompts["next_step_truncated_observation_template"]
+        else:
+            template = prompts["next_step_template"]
+        content = Template(template, undefined=StrictUndefined).render(observation=text,
+            max_observation_length=maximum, elided_chars=max(0, len(text) - maximum), **(template_vars or {}))
+        rendered.append({"role": "tool", "tool_call_id": action["tool_call_id"], "content": content,
+            "extra": {"raw_output": text, "returncode": output.get("returncode"),
+                      "exception_info": output.get("exception_info", ""), "timestamp": time.time(),
+                      **output.get("extra", {})}})
+    return rendered

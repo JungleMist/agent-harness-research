@@ -52,7 +52,7 @@ input, then submits. It does **not** solve the task and its reward is not a mode
 The plain `run_benchmark.py --smoke` task has no workbook and is for the plain mini profile;
 use the converted spreadsheet task above for this baseline's tool smoke.
 
-The baseline auto-selects its source prompt profile if `--prompt-config` is omitted.
+The agent profile selects its spreadsheet prompts through `prompt_config`. The CLI can override this path.
 A custom prompt profile must include the observation templates required by this harness.
 Keep model transport/credentials separate. The selected model must declare positive
 `max_input_tokens` and `max_output_tokens`. The provided 32000/4000 values reproduce the fork's
@@ -91,10 +91,11 @@ than 50 tool actions. Costs of unknown-price models remain unavailable rather th
 
 ## Modules and evidence
 
-- `agents/mini_swe/extensions.py`: opt-in agent/model and deterministic smoke.
+- `agents/mini_swe/extensions.py`: independent context and tool bindings and deterministic smoke.
 - `agents/mini_swe/spreadsheet_tools.py`: schemas, parser and environment dispatch; common/execution.py supplies the global timeout policy.
 - `prompts/spreadsheetbench.py`: task-visible template variables.
-- `optimizations/context_management.py`: ported fork compactor, ported upstream LastNObservations, target pipeline.
+- `optimizations/context_management.py`: independent context extension with the ported fork compactor and upstream LastNObservations.
+- `tools/spreadsheet.py`: `ssb-tools` registers the two workbook tools, `view_xlsx` and `submit`.
 - `resources/spreadsheetbench_swe/`: MIT-licensed upstream viewer, SWE-agent license, component-level provenance.
 
 Native trajectories retain raw messages, full tool output, summary usage, context events,
@@ -146,11 +147,11 @@ Tool setup is excluded from actual model tool-call counts. Summary tokens/calls 
 common/task_metrics.py's task and batch summary.json metrics; see the latest README for field definitions.
 
 
-## Bash-only control (2026-11-02)
+## Agent profiles
 
-configs/agents/mini_swe.yaml selects this harness with tools: bash_only and matches the full profile's
-current budgets/history/compaction. It exposes only bash, rejects view_xlsx/submit calls and does not
-install their scripts. Token counting uses the selected tool schema. The auto-selected mini_swe prompt
-removes their introduction and examples; workbook inspection uses Python and submission uses a standalone
-bash completion-marker command. Full profile behavior is unchanged. Compare with the same model profile,
-data and CLI overrides; neither deterministic copy smoke nor implementation parity demonstrates score parity.
+`mini_swe.yaml` uses native Bash with generic prompts and the shared `context_management`
+extension. The SpreadsheetBench reproduction profile composes the same context extension
+with `ssb-tools` on the mini-SWE-agent harness. It explicitly selects the workbook prompts,
+including the original spreadsheet summary instruction. Archived `tools: bash_only` profiles
+remain readable through the legacy configuration translation. Compare tool effects with
+matching prompts, tool-call rules, budgets, data and context settings.

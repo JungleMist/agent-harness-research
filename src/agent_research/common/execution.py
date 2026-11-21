@@ -27,9 +27,10 @@ def is_command_timeout(error):
 
 class ExecutionEnvironment:
     def __init__(self, environment, *, max_consecutive_timeouts=MAX_CONSECUTIVE_TIMEOUTS,
-                 timeout_template=DEFAULT_TIMEOUT_TEMPLATE):
+                 timeout_template=DEFAULT_TIMEOUT_TEMPLATE, archive_observations=False):
         if max_consecutive_timeouts != MAX_CONSECUTIVE_TIMEOUTS:
             raise ValueError("Command timeouts use a global limit of 3 consecutive timeouts")
+        self.archive_observations = archive_observations
         self.environment = environment
         self.config = environment.config
         self.max_consecutive_timeouts = MAX_CONSECUTIVE_TIMEOUTS
@@ -56,6 +57,9 @@ class ExecutionEnvironment:
                     partial = partial.decode("utf-8", errors="replace")
                 result = {"output": partial, "returncode": -1, "exception_info": str(error),
                           "extra": {"exception_type": type(error).__name__, "timed_out": True}}
+            if self.archive_observations:
+                from agent_research.optimizations.observation import archive_output
+                result = archive_output(self.environment, result, cwd)
             extra = result.get("extra") or {}
             timed_out = extra.get("timed_out") is True or extra.get("exception_type") in {
                 "TimeoutExpired", "TimeoutError", "CommandTimeoutError"}

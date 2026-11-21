@@ -13,8 +13,8 @@ import yaml
 
 from agent_research.agents.mini_swe.adapter import ROOT, MiniSweAdapter
 from agent_research.common.config import extension_options
-from agent_research.agents.mini_swe.extensions import SpreadsheetModel
-from agent_research.agents.mini_swe.spreadsheet_tools import SpreadsheetEnvironment
+from agent_research.agents.mini_swe.extensions import ComposedModel
+from agent_research.agents.mini_swe.environment import MiniExecutionEnvironment
 from minisweagent.environments.local import LocalEnvironment
 from minisweagent.exceptions import FormatError
 
@@ -22,26 +22,22 @@ from minisweagent.exceptions import FormatError
 def selected_model():
     adapter = MiniSweAdapter(ROOT / "configs/agents/mini_swe.yaml",
         model_config_path=ROOT / "configs/models/spreadsheetbench_qwen38-27b.yaml")
-    return SpreadsheetModel(harness=extension_options(adapter.config, "spreadsheetbench_swe"), prompts=adapter.config["prompts"],
+    return ComposedModel(context_options=extension_options(adapter.config, "context_management"),
         max_input_tokens=32000, max_output_tokens=4000, model_name="openai/test", cost_tracking="ignore_errors")
 
 
-def test_control_matches_swe_budgets_history_and_prompts():
-    control = MiniSweAdapter(ROOT / "configs/agents/mini_swe.yaml")
+def test_native_bash_profile_shares_context_configuration_with_swe():
+    mini = MiniSweAdapter(ROOT / "configs/agents/mini_swe.yaml")
     swe = MiniSweAdapter(ROOT / "configs/agents/spreadsheetbench_swe.yaml")
-    assert control.config["agent"]["command_timeout_seconds"] == swe.config["agent"]["command_timeout_seconds"] == 120
-    for key in ("step_limit", "cost_limit", "wall_time_limit_seconds", "system_template"):
-        assert control.config["agent"][key] == swe.config["agent"][key]
-    harness = extension_options(control.config, "spreadsheetbench_swe"); harness.pop("tools")
-    assert harness == extension_options(swe.config, "spreadsheetbench_swe")
-    assert control.config["harness"] == swe.config["harness"] == {"name": "mini_swe"}
-    assert control.config_sources["prompts"]["path"].endswith("/mini_swe.yaml")
-    prompts = control.config["prompts"]
-    assert "## Tools" not in prompts["instance_template"]
-    assert "view_xlsx" not in json.dumps(prompts) and "`submit`" not in json.dumps(prompts)
-    for key in ("next_step_template", "next_step_no_output_template", "next_step_truncated_observation_template",
-                "max_observation_length", "command_cancelled_timeout_template"):
-        assert prompts[key] == swe.config["prompts"][key]
+    for key in ("step_limit", "cost_limit", "wall_time_limit_seconds", "command_timeout_seconds"):
+        assert mini.config["agent"][key] == swe.config["agent"][key]
+    assert mini.config["extensions"] == swe.config["extensions"][:1]
+    assert mini.config["harness"] == swe.config["harness"] == {"name": "mini_swe"}
+    assert [item["name"] for item in swe.config["extensions"]] == ["context_management", "ssb-tools"]
+    assert mini.config_sources["prompts"]["path"].endswith("/mini_swe_plain.yaml")
+    assert mini.config["agent"]["instance_template"] == "{{ task }}"
+    harbor = MiniSweAdapter(ROOT / "configs/agents/mini_swe_harbor.yaml")
+    assert harbor.config["extensions"] == []
 
 
 def test_api_and_token_counter_only_receive_bash_schema(monkeypatch):
@@ -63,12 +59,10 @@ def test_api_and_token_counter_only_receive_bash_schema(monkeypatch):
 
 
 def test_bash_control_never_installs_helpers_and_can_submit(tmp_path):
-    env = SpreadsheetEnvironment(LocalEnvironment(cwd=str(tmp_path)), tools_enabled=False,
+    env = MiniExecutionEnvironment(LocalEnvironment(cwd=str(tmp_path)),
         timeout_template="{{ command }} timed out {{ timeout }}")
     assert env.execute({"command": "printf ordinary-bash"})["output"] == "ordinary-bash"
-    assert not env.installed
-    assert env.serialize()["info"]["baseline"]["tool_directory"] is None
-    assert env.serialize()["info"]["baseline"]["viewer_sha256"] is None
+    assert "ssb-tools" not in env.serialize()["info"]
     from minisweagent.exceptions import Submitted
     with pytest.raises(Submitted):
         env.execute({"command": "printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n'"})
@@ -76,11 +70,16 @@ def test_bash_control_never_installs_helpers_and_can_submit(tmp_path):
 
 @pytest.mark.docker
 @pytest.mark.skipif(os.environ.get("RUN_DOCKER_TESTS") != "1", reason="opt-in spreadsheet Docker")
-def test_real_docker_bash_only_workbook_and_submission():
+def test_real_docker_bash_only_workbook_and_submission(tmp_path):
+    # Replay the historical workbook smoke through a test-local legacy profile.
+    data = yaml.safe_load((ROOT / "configs/agents/mini_swe.yaml").read_text())
+    data["extensions"] = [{**data["extensions"][0], "name": "spreadsheetbench_swe", "tools": "bash_only"}]
+    profile = tmp_path / "legacy-bash-only.yaml"
+    profile.write_text(yaml.safe_dump(data))
     output = ROOT / "results" / ("pytest-bash-only-" + uuid.uuid4().hex[:8])
     result = subprocess.run([sys.executable, str(ROOT / "scripts/run_harbor_task.py"), "--smoke",
         "--task", str(ROOT / "datasets/mini-dataset/debugging-01-02"), "--output", str(output),
-        "--agent-config", str(ROOT / "configs/agents/mini_swe.yaml"),
+        "--agent-config", str(profile),
         "--model-config", str(ROOT / "configs/models/spreadsheetbench_qwen38-27b.yaml")],
         capture_output=True, text=True, timeout=240)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -89,8 +88,8 @@ def test_real_docker_bash_only_workbook_and_submission():
     assert trial["exception_info"] is None
     trace = json.loads((trial_path.parent / "agent/mini-swe-agent.trajectory.json").read_text())
     assert trace["info"]["exit_status"] == "Submitted"
-    assert trace["info"]["baseline"]["tool_directory"] is None
+    assert "ssb-tools" not in trace["info"]
     assert {call["function"]["name"] for m in trace["messages"] for call in m.get("tool_calls", [])} == {"bash"}
-    assert trace["info"]["baseline"]["configuration"]["tools"] == "bash_only"
+    assert trace["info"]["context_management"]["configuration"]["name"] == "context_management"
     assert list((trial_path.parent / "artifacts/workbooks").glob("*.xlsx"))
     assert json.loads((output / "summary.json").read_text())["metrics"]["tool_calls_by_name"] == {"bash": 4}

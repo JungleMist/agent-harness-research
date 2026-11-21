@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from agent_research.agents.mini_swe.adapter import MiniSweAdapter, SmokeModel
+from agent_research.agents.mini_swe.adapter import ROOT, MiniSweAdapter, SmokeModel
 from agent_research.agents.base import ExitStatus, StopDecision
 from agent_research.agents.mini_swe.environment import HarborEnvironmentBridge, MiniExecutionEnvironment
 from agent_research.common.execution import ExecutionEnvironment
@@ -66,7 +66,7 @@ def test_local_timeout_returns_feedback_to_next_model_query(tmp_path, monkeypatc
                 assert messages[-1]["role"] == "tool" and "timed out" in messages[-1]["content"]
             return super().query(messages, **kwargs)
     monkeypatch.setattr("agent_research.agents.mini_swe.adapter.SmokeModel", Model)
-    result, data = MiniSweAdapter().run("offline", workdir=tmp_path, output=tmp_path/"trace.json",
+    result, data = MiniSweAdapter(ROOT / "configs/agents/mini_swe_harbor.yaml").run("offline", workdir=tmp_path, output=tmp_path/"trace.json",
         smoke=True, environment=LocalEnvironment(cwd=str(tmp_path), timeout=1))
     assert result["exit_status"] == "Submitted"
     metrics = native_metrics(data)
@@ -103,13 +103,11 @@ def test_local_cli_failure_still_has_summary(tmp_path, monkeypatch):
     import importlib.util
     import json
     import sys
-    from agent_research.agents.mini_swe.adapter import ROOT
     spec = importlib.util.spec_from_file_location("local_failed_metrics", ROOT / "scripts/run_agent.py")
     cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
-    class Model(SmokeModel):
-        def query(self, *args, **kwargs):
-            raise RuntimeError("offline model failure")
-    monkeypatch.setattr("agent_research.agents.mini_swe.adapter.SmokeModel", Model)
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("offline model failure")
+    monkeypatch.setattr("agent_research.agents.mini_swe.extensions.ScriptedComposedModel.query", fail)
     monkeypatch.setattr(sys, "argv", ["run_agent.py", "--smoke", "--workdir", str(tmp_path),
                                      "--output", str(tmp_path / "trajectory.json")])
     with pytest.raises(RuntimeError, match="offline model failure"):

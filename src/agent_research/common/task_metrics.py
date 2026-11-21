@@ -56,7 +56,9 @@ def chat_trajectory_metrics(data):
     for message in responses:
         response = (message.get("extra") or {}).get("response")
         usage.append((response.get("usage") or {}) if isinstance(response, dict) else {})
-    summaries = (info.get("baseline") or {}).get("summary_usage") or []
+    from agent_research.optimizations.context_management import context_metadata
+
+    summaries = context_metadata(info).get("summary_usage") or []
     usage += summaries
     inputs = [_number(u.get("prompt_tokens")) for u in usage]
     outputs = [_number(u.get("completion_tokens")) for u in usage]

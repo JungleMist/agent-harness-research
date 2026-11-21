@@ -15,10 +15,6 @@ from agent_research.agents.base import ExitStatus, StopDecision
 from agent_research.common.llm import api_messages, count_tokens
 from agent_research.tools.function_calls import ParseError
 
-from pathlib import Path
-
-RESOURCE_ROOT = Path(__file__).resolve().parents[2] / "resources/spreadsheetbench_swe"
-
 SUBMIT_MARKER = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 # Plain defaults reproduce the pinned mini defaults so the two harnesses stay comparable.
 PLAIN_BASH_TOOL = {"type": "function", "function": {"name": "bash", "description": "Execute a bash command",
@@ -124,7 +120,7 @@ class SubmissionMarker:
                                "extra": {"exit_status": "Submitted", "submission": submission}})
 
 
-# SpreadsheetBench SWE extension bindings (optimizations/spreadsheetbench.py).
+# Optional tool, prompt and context bindings.
 
 class SpreadsheetParser:
     def __init__(self, tools, format_error_template):
@@ -135,16 +131,16 @@ class SpreadsheetParser:
         return parse_actions(response, self.template, tools=self.tools)
 
 
-class SpreadsheetObserver:
+class PromptObserver:
     def __init__(self, prompts):
         self.prompts = prompts
 
     def render(self, message, outputs, variables):
-        from agent_research.tools.spreadsheet import render_observations
+        from agent_research.prompts import render_observations
         return render_observations(self.prompts, message, outputs, variables)
 
 
-class SpreadsheetContext:
+class ManagedContext:
     """LastNObservations + compaction; summaries are tool-free requests on the shared budget.
 
     Budget, deadline and context failures end the run as the source harness does:
@@ -158,7 +154,7 @@ class SpreadsheetContext:
         self.max_input_tokens = max_input_tokens
         self.pipeline = ContextPipeline(last_n=options.last_n_observations, compaction=options.context_compaction,
             max_input_tokens=max_input_tokens, count_tokens=transport.count, summarize=self.summarize,
-            logger=logging.getLogger(__name__), summary_instruction=prompts.get("summary_instruction"))
+            logger=logging.getLogger(__name__), summary_instruction=prompts.get("summary_instruction"), observation_truncation=options.observation_truncation)
 
     @staticmethod
     def _stop(error):
@@ -214,9 +210,10 @@ class SpreadsheetContext:
         return content
 
     def serialize(self):
+        from agent_research.optimizations.context_management import context_provenance
         compactor = self.pipeline.compactor
-        return {"baseline": {"name": self.options.name, "configuration": self.options.model_dump(),
+        return {"context_management": {"configuration": self.options.model_dump(),
             "context_compaction": compactor.events if compactor else [],
+            "observation_truncation": deepcopy(self.pipeline.truncator.events),
             "context_requests": deepcopy(self.context_requests), "summary_usage": deepcopy(self.summary_usage),
-            "max_input_tokens": self.max_input_tokens,
-            "source": json.loads((RESOURCE_ROOT / "provenance.json").read_text())}}
+            "max_input_tokens": self.max_input_tokens, "source": context_provenance()}}

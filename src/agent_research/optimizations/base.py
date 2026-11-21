@@ -16,8 +16,7 @@ class ModuleManifest:
     requires: frozenset[str]
     layer: str
     sources: tuple[str, ...] = ()
-    # Optional default prompt profile (repository-relative) for the module options.
-    default_prompt: Callable[[dict], str | None] | None = field(default=None, compare=False)
+    validate_options: Callable[[dict], object] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if self.layer not in LAYERS:

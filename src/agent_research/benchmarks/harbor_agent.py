@@ -81,7 +81,8 @@ class ResearchHarborAgent(BaseAgent):
         atif.agent.version = manifest.version
         context.cost_usd = data["info"]["model_stats"]["instance_cost"]
         baseline = data["info"].get("baseline", {})
-        summaries = baseline.get("summary_usage", [])
+        context_management = data["info"].get("context_management", {})
+        summaries = context_management.get("summary_usage", baseline.get("summary_usage", []))
         metrics = chat_trajectory_metrics(data)
         write_metrics(self.logs_dir, metrics)
         context.n_input_tokens = metrics["input_tokens"]
@@ -91,8 +92,11 @@ class ResearchHarborAgent(BaseAgent):
             atif.final_metrics.total_prompt_tokens = context.n_input_tokens
             atif.final_metrics.total_completion_tokens = context.n_output_tokens
             atif.final_metrics.total_cached_tokens = context.n_cache_tokens
-        if baseline:
-            atif.extra = {**(atif.extra or {}), "baseline": baseline}
+        recorded_extensions = {key: data["info"][key] for key in ("context_management", "ssb-tools", "baseline")
+                               if key in data["info"]}
+        if recorded_extensions:
+            atif.extra = {**(atif.extra or {}), **recorded_extensions}
+        if context_management or baseline:
             if atif.final_metrics is not None:
                 atif.final_metrics.total_cost_usd = context.cost_usd
                 atif.final_metrics.extra = {**(atif.final_metrics.extra or {}), "summary_calls": len(summaries)}
@@ -103,7 +107,8 @@ class ResearchHarborAgent(BaseAgent):
                             "cost_estimate_available": data["info"].get("cost_estimate_available", False),
                             "composition": check_composition(self.adapter.config),
                             **({"documentation": self.documentation_metadata} if self.documentation_metadata else {}),
-                            **({"harness": baseline.get("name"), "summary_calls": len(summaries)} if baseline else {})}
+                            **({"summary_calls": len(summaries)} if context_management or baseline else {}),
+                            **({"harness": baseline.get("name")} if baseline else {})}
         if result.get("exit_status") not in GRADABLE_EXIT_STATUSES:
             raise RuntimeError(f"{manifest.display_name} exited with {result.get('exit_status')}")
 

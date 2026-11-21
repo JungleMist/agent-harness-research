@@ -71,7 +71,7 @@ golden 由 Harbor 在 Oracle / verifier 阶段提供，不进入 agent 镜像。
   --agent-config configs/agents/mini_swe.yaml \
   --model-config configs/models/spreadsheetbench_qwen38-27b.yaml --dry-run
 
-# 真实评测另行显式启动；micro 可改选 micro_spreadsheetbench.yaml。
+# 真实评测显式选择 mini_swe 配置。
 .venv/bin/python scripts/run_benchmark.py --dataset /tmp/my-new-spreadsheetbench-tasks \
   --agent-config configs/agents/mini_swe.yaml \
   --model-config configs/models/spreadsheetbench_qwen38-27b.yaml

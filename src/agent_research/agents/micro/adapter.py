@@ -7,13 +7,14 @@ from agent_research.agents.micro.loop import Budget, MicroLoop
 from agent_research.agents.micro.manifest import MANIFEST
 from agent_research.agents.micro.smoke import SMOKE_MODEL, ScriptedChat
 from agent_research.agents.micro.sockets import (PLAIN_BASH_TOOL, NoContext, PlainObserver, PlainParser,
-                                                 SpreadsheetContext, SpreadsheetObserver, SpreadsheetParser,
+                                                 ManagedContext, PromptObserver, SpreadsheetParser,
                                                  SubmissionMarker, Transport)
 from agent_research.common.config import compose_config, extension_options
-from agent_research.common.execution import ExecutionEnvironment
+from agent_research.common.execution import DEFAULT_TIMEOUT_TEMPLATE, ExecutionEnvironment
 from agent_research.common.executors import LocalExecutor
 from agent_research.common.llm import (ChatTransport, load_project_env, resolve_cost_tracking,
-                                       resolve_model_config, resolve_request_config, resolve_sampling_config)
+                                       resolve_model_config, resolve_request_config, resolve_sampling_config,
+                                       resolve_thinking_config)
 from agent_research.common.paths import ROOT
 from agent_research.common.task_metrics import chat_trajectory_metrics
 
@@ -51,7 +52,8 @@ class MicroAdapter:
         resolved = self.resolve_model_config(model_name)
         transport = self.resolve_request_config()
         kwargs = {"timeout": transport["request_timeout"], "num_retries": 0,
-                  **resolve_sampling_config(self.config.get("model"))}
+                  **resolve_sampling_config(self.config.get("model")),
+                  **resolve_thinking_config(self.config.get("model"))}
         if resolved["base_url"]:
             kwargs["api_base"] = resolved["base_url"]
         # Plain profiles read the declared cap from the model config; SWE passes its validated value.
@@ -69,36 +71,38 @@ class MicroAdapter:
             if step_limit < 1:
                 raise ValueError("step_limit must be positive")
             options["step_limit"] = step_limit
-        spreadsheet = extension_options(self.config, "spreadsheetbench_swe")
+        from agent_research.prompts import task_variables
+
+        context_options = extension_options(self.config, "context_management")
+        ssb_tools = extension_options(self.config, "ssb-tools") is not None
+        prompts = self.config.get("prompts", options)
+        archive_observations = bool(context_options and context_options.get("observation_truncation", {}).get("enabled", False))
+        task_vars = task_variables(prompts, task)
         budget = Budget(options.get("step_limit", 0), options.get("cost_limit", 0.0),
-                        options.get("wall_time_limit_seconds", 0), exit_reasons=spreadsheet is not None)
+                        options.get("wall_time_limit_seconds", 0), exit_reasons=context_options is not None)
         timeout = self.config["agent"].get("command_timeout_seconds")
         base = executor or LocalExecutor(cwd=workdir, **({"timeout": timeout} if timeout else {}))
-        task_vars = {}
-        if spreadsheet is not None:
-            from agent_research.optimizations.spreadsheetbench import SpreadsheetHarnessConfig
-            from agent_research.prompts.spreadsheetbench import task_context
+        tools = [PLAIN_BASH_TOOL]
+        env_class = ExecutionEnvironment
+        if ssb_tools:
             from agent_research.tools.spreadsheet import SpreadsheetExecution, tool_schemas
-            settings = SpreadsheetHarnessConfig.model_validate(spreadsheet)
-            prompts = self.config.get("prompts", {})
-            limits = {name: self.config["model"].get(name) for name in ("max_input_tokens", "max_output_tokens")}
-            for name, value in limits.items():
-                if type(value) is not int or value <= (2 if name == "max_input_tokens" else 0):
-                    raise ValueError(f"Spreadsheet baseline requires model.{name} in the selected model YAML")
-            task_vars = task_context(task)
-            tools = tool_schemas(settings.tools)
-            chat = (ScriptedChat.spreadsheet(task_vars, settings.tools) if smoke
-                    else self._chat(model_name, limits["max_output_tokens"]))
-            transport = Transport(chat, tools)
-            context = SpreadsheetContext(settings, prompts, transport, budget, limits["max_input_tokens"])
-            parser = SpreadsheetParser(tools, prompts.get("format_error_template"))
-            observer = SpreadsheetObserver(prompts)
-            env = SpreadsheetExecution(base, timeout_template=prompts["command_cancelled_timeout_template"],
-                                       tools_enabled=settings.tools != "bash_only")
+            tools = tool_schemas(PLAIN_BASH_TOOL)
+            env_class = SpreadsheetExecution
+        env = env_class(base, timeout_template=prompts.get("command_cancelled_timeout_template", DEFAULT_TIMEOUT_TEMPLATE),
+                        archive_observations=archive_observations)
+        if smoke:
+            chat = ScriptedChat.spreadsheet(task_vars, "spreadsheet" if ssb_tools else "bash_only") if task_vars else ScriptedChat()
         else:
-            transport = Transport(ScriptedChat() if smoke else self._chat(model_name), [PLAIN_BASH_TOOL])
-            context, parser, observer = NoContext(), PlainParser(), PlainObserver()
-            env = ExecutionEnvironment(base)
+            chat = self._chat(model_name)
+        transport = Transport(chat, tools)
+        context = NoContext()
+        if context_options is not None:
+            from agent_research.optimizations.context_management import ContextManagementConfig, input_limit
+            context = ManagedContext(ContextManagementConfig.model_validate(context_options), prompts, transport,
+                                     budget, input_limit(self.config["model"]))
+        parser = (SpreadsheetParser(tools, prompts.get("format_error_template"))
+                  if ssb_tools or "format_error_template" in prompts else PlainParser())
+        observer = PromptObserver(prompts) if "next_step_template" in prompts else PlainObserver()
         loop = MicroLoop(transport=transport, executor=env, parser=parser, observer=observer, context=context,
                          terminations=[SubmissionMarker()], budget=budget,
                          system_template=options["system_template"], instance_template=options["instance_template"],

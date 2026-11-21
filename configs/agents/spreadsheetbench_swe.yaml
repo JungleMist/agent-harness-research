@@ -1,4 +1,5 @@
-# Optional reproduction baseline: mini harness + SpreadsheetBench SWE extension.
+# SpreadsheetBench SWE reproduction profile on the mini-SWE-agent harness.
+prompt_config: ../prompts/spreadsheetbench_swe.yaml
 agent:
   step_limit: 50
   cost_limit: 0
@@ -7,12 +8,12 @@ agent:
 harness:
   name: mini_swe
 extensions:
-  - name: spreadsheetbench_swe
+  - name: context_management
     last_n_observations: 3
-    max_consecutive_execution_timeouts: 3
     context_compaction:
       enabled: true
       trigger_ratio: 0.8
       recent_steps: 3
       summary_max_tokens: 1200
       summary_chunk_tokens: 12000
+  - name: ssb-tools

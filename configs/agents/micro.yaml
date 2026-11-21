@@ -1,5 +1,5 @@
-# Plain micro harness: bash tool, marker submission, no context management.
-# Budgets match mini_swe_harbor.yaml so the two plain harnesses are comparable.
+# Base harness for experiments that need decoupling at the lowest level.
+# Plain bash and marker submission, with budgets matching mini_swe_harbor.yaml.
 agent:
   step_limit: 30
   cost_limit: 0

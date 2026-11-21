@@ -19,7 +19,8 @@ HARNESSES = {
     },
 }
 EXTENSIONS = {
-    "spreadsheetbench_swe": "agent_research.optimizations.spreadsheetbench:MANIFEST",
+    "context_management": "agent_research.optimizations.context_management:MANIFEST",
+    "ssb-tools": "agent_research.tools.spreadsheet:MANIFEST",
 }
 
 

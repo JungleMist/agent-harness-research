@@ -4,11 +4,6 @@ import json
 
 from jinja2 import Template
 
-# Description and argument order match SWE-agent tools/commands.py.
-BASH_TOOL = {"type": "function", "function": {"name": "bash", "description": "runs the given command directly in bash",
-    "parameters": {"type": "object", "properties": {"command": {"type": "string", "description": "The bash command to execute."}}, "required": ["command"]}}}
-
-
 class ParseError(ValueError):
     """The response cannot be executed; message is the feedback shown to the model."""
 

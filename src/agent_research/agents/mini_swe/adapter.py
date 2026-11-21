@@ -11,7 +11,8 @@ from agent_research.agents.mini_swe.environment import ExecutorEnvironment, Mini
 from agent_research.agents.mini_swe.manifest import MANIFEST
 from agent_research.common.config import compose_config, extension_options
 from agent_research.common.llm import (REQUEST_DEFAULTS, DeadlineExceeded, RequestPolicy, load_project_env,
-                                       resolve_cost_tracking, resolve_model_config, resolve_request_config, resolve_sampling_config)
+                                       resolve_cost_tracking, resolve_model_config, resolve_request_config,
+                                       resolve_sampling_config, resolve_thinking_config)
 from agent_research.common.paths import ROOT
 from agent_research.common.smoke import SMOKE_COMMANDS, SMOKE_TASK, scripted_response
 from agent_research.common.task_metrics import chat_trajectory_metrics
@@ -103,42 +104,34 @@ class MiniSweAdapter:
 
     def run(self, task: str, *, workdir: Path, output: Path, smoke: bool = False,
             model_name: str | None = None, environment=None, executor=None, step_limit: int | None = None):
-        spreadsheet = extension_options(self.config, "spreadsheetbench_swe")
-        baseline = spreadsheet is not None
-        task_vars = {}
-        # Generic smoke checks are transport/loop checks, not spreadsheet ablations.
-        if baseline and smoke and spreadsheet.get("tools") == "bash_only":
-            from agent_research.prompts.spreadsheetbench import task_context
-            try:
-                task_context(task)
-            except ValueError:
-                baseline = False
-                task_vars = {"instruction": task, "spreadsheet_path": "(not applicable)", "output_path": "smoke.txt"}
+        from agent_research.prompts import task_variables
+
+        context_options = extension_options(self.config, "context_management")
+        ssb_tools = extension_options(self.config, "ssb-tools") is not None
+        prompts = self.config.get("prompts", self.config["agent"])
+        archive_observations = bool(context_options and context_options.get("observation_truncation", {}).get("enabled", False))
+        task_vars = task_variables(prompts, task)
         extra_model = {"max_output_tokens": self.config["model"].get("max_output_tokens")}
+        composed = context_options is not None or ssb_tools or "next_step_template" in prompts or "format_error_template" in prompts
         agent_class = DefaultAgent
-        if baseline:
-            # Lazy imports preserve startup/cache initialization and leave the plain baseline untouched.
-            from agent_research.agents.mini_swe.extensions import SpreadsheetModel, SpreadsheetAgent, ScriptedSpreadsheetModel
-            from agent_research.agents.mini_swe.spreadsheet_tools import SpreadsheetEnvironment
-            from agent_research.prompts.spreadsheetbench import task_context
-            task_vars = task_context(task)
-            prompts = self.config.get("prompts", {})
-            required = {"next_step_template", "next_step_no_output_template", "next_step_truncated_observation_template", "command_cancelled_timeout_template"}
-            if not required <= set(prompts):
-                raise ValueError("Spreadsheet baseline needs its observation templates; select configs/prompts/spreadsheetbench_swe.yaml")
-            extra_model |= {"harness": spreadsheet, "prompts": prompts,
-                            "max_input_tokens": self.config["model"].get("max_input_tokens")}
-            agent_class = SpreadsheetAgent
-        if smoke and not baseline:
+        if composed:
+            from agent_research.agents.mini_swe.extensions import ComposedModel, ContextAgent, ScriptedComposedModel
+
+            extra_model.update(context_options=context_options, ssb_tools=ssb_tools, prompts=prompts)
+            if context_options is not None:
+                extra_model["max_input_tokens"] = self.config["model"].get("max_input_tokens")
+                agent_class = ContextAgent
+        if smoke and not composed:
             model = SmokeModel()
         else:
             resolved = self.resolve_model_config(model_name) if not smoke else {"name": "openai/harness-smoke", "base_url": None, "api_key": None}
             transport = self.resolve_request_config()
             kwargs = {"timeout": transport["request_timeout"], "num_retries": 0,
-                  **resolve_sampling_config(self.config.get("model"))}
+                  **resolve_sampling_config(self.config.get("model")),
+                  **resolve_thinking_config(self.config.get("model"))}
             if resolved["base_url"]:
                 kwargs["api_base"] = resolved["base_url"]
-            model_class = (ScriptedSpreadsheetModel if smoke else SpreadsheetModel) if baseline else CredentialSafeLitellmModel
+            model_class = (ScriptedComposedModel if smoke else ComposedModel) if composed else CredentialSafeLitellmModel
             if smoke:
                 extra_model["task_context"] = task_vars
             model = model_class(model_name=resolved["name"],
@@ -153,13 +146,14 @@ class MiniSweAdapter:
         else:
             timeout = self.config["agent"].get("command_timeout_seconds")
             env = LocalEnvironment(cwd=str(workdir), **({"timeout": timeout} if timeout else {}))
-        if baseline:
-            env = SpreadsheetEnvironment(env,
-                max_consecutive_timeouts=model.harness.max_consecutive_execution_timeouts,
-                timeout_template=self.config["prompts"]["command_cancelled_timeout_template"],
-                tools_enabled=model.harness.tools != "bash_only")
-        else:
-            env = MiniExecutionEnvironment(env)
+        from agent_research.common.execution import DEFAULT_TIMEOUT_TEMPLATE
+
+        env_class = MiniExecutionEnvironment
+        if ssb_tools:
+            from agent_research.agents.mini_swe.spreadsheet_tools import SpreadsheetEnvironment
+            env_class = SpreadsheetEnvironment
+        env = env_class(env, timeout_template=prompts.get("command_cancelled_timeout_template", DEFAULT_TIMEOUT_TEMPLATE),
+                        archive_observations=archive_observations)
         agent_options = dict(self.config["agent"], output_path=output)
         agent_options.pop("command_timeout_seconds", None)  # Applied to the environment, not the upstream loop.
         if step_limit is not None:

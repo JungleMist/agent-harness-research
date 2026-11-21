@@ -15,7 +15,7 @@ from agent_research.common.config import compose_config
 from agent_research.common.paths import ROOT
 from agent_research.common.smoke import SMOKE_TASK
 from agent_research.common.task_metrics import collect_task_metrics
-from agent_research.optimizations import spreadsheetbench
+from agent_research.optimizations import context_management
 from agent_research.optimizations.base import ModuleManifest
 
 SRC = ROOT / "src/agent_research"
@@ -28,19 +28,19 @@ def agent_yaml(tmp_path, **sections):
 
 
 def test_mini_rejects_a_module_it_cannot_host(tmp_path, monkeypatch):
-    needs_loop = ModuleManifest(name="spreadsheetbench_swe", requires=frozenset({"loop.control", "context.prepare"}), layer="semantic")
-    monkeypatch.setattr(spreadsheetbench, "MANIFEST", needs_loop)
-    path = agent_yaml(tmp_path, harness={"name": "mini_swe"}, extensions=[{"name": "spreadsheetbench_swe"}])
-    with pytest.raises(ValueError, match=r"Harness 'mini_swe' cannot run this composition: extension 'spreadsheetbench_swe' requires loop.control"):
+    needs_loop = ModuleManifest(name="context_management", requires=frozenset({"loop.control", "context.prepare"}), layer="semantic")
+    monkeypatch.setattr(context_management, "MANIFEST", needs_loop)
+    path = agent_yaml(tmp_path, harness={"name": "mini_swe"}, extensions=[{"name": "context_management"}])
+    with pytest.raises(ValueError, match=r"Harness 'mini_swe' cannot run this composition: extension 'context_management' requires loop.control"):
         compose_config(path)
-    micro = agent_yaml(tmp_path, harness={"name": "micro"}, extensions=[{"name": "spreadsheetbench_swe"}])
+    micro = agent_yaml(tmp_path, harness={"name": "micro"}, extensions=[{"name": "context_management"}])
     assert compose_config(micro)[0]["harness"] == {"name": "micro"}
 
 
 @pytest.mark.parametrize(("sections", "match"), [
     ({"harness": {"name": "openhands"}}, "Unknown harness 'openhands'"),
     ({"extensions": [{"name": "nope"}]}, "Unknown extension 'nope'"),
-    ({"extensions": [{"name": "spreadsheetbench_swe"}, {"name": "spreadsheetbench_swe"}]}, "only once"),
+    ({"extensions": [{"name": "context_management"}, {"name": "context_management"}]}, "only once"),
 ])
 def test_unknown_or_repeated_selection_is_a_config_error(tmp_path, sections, match):
     with pytest.raises(ValueError, match=match):
@@ -51,7 +51,7 @@ def test_legacy_profiles_and_snapshots_read_as_mini_plus_extension(tmp_path):
     legacy = agent_yaml(tmp_path, harness={"name": "spreadsheetbench_swe", "tools": "bash_only"})
     config, sources = compose_config(legacy)
     assert config["harness"] == {"name": "mini_swe"}
-    assert config["extensions"] == [{"name": "spreadsheetbench_swe", "tools": "bash_only"}]
+    assert config["extensions"] == [{"name": "context_management"}]
     assert sources["prompts"]["path"].endswith("/mini_swe.yaml")
     plain, _ = compose_config(agent_yaml(tmp_path))
     assert (plain["harness"], plain["extensions"]) == ({"name": "mini_swe"}, [])
@@ -59,12 +59,19 @@ def test_legacy_profiles_and_snapshots_read_as_mini_plus_extension(tmp_path):
     snapshot = tmp_path / "snapshot.yaml"
     snapshot.write_text(yaml.safe_dump(config))
     assert compose_config(snapshot)[0]["extensions"] == config["extensions"]
+    full = agent_yaml(tmp_path, harness={"name": "mini_swe"}, extensions=[{"name": "spreadsheetbench_swe"}])
+    config, sources = compose_config(full)
+    assert config["extensions"] == [{"name": "context_management"}, {"name": "ssb-tools"}]
+    assert sources["prompts"]["path"].endswith("/spreadsheetbench_swe.yaml")
+
 
 
 def test_report_lists_harness_capabilities_and_extension_requirements():
-    report = check_composition(compose_config(ROOT / "configs/agents/micro_spreadsheetbench.yaml")[0])
-    assert report["harness"] == "micro" and "loop.control" in report["provides"]
-    assert report["extensions"][0]["name"] == "spreadsheetbench_swe"
+    micro = check_composition(compose_config(ROOT / "configs/agents/micro.yaml")[0])
+    mini = check_composition(compose_config(ROOT / "configs/agents/mini_swe.yaml")[0])
+    assert micro["harness"] == "micro" and "loop.control" in micro["provides"]
+    assert micro["extensions"] == []
+    assert mini["extensions"][0]["name"] == "context_management"
     assert "loop.control" not in harness_manifest("mini_swe").provides
 
 

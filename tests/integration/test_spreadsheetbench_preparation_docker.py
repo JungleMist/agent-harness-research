@@ -57,8 +57,8 @@ def test_generated_oracle_and_nop(generated_tasks, mode):
     assert rewards["reward"] == (0 if mode == "nop" else 1)
 
 
-@pytest.mark.parametrize("profile", ["mini_swe", "micro_spreadsheetbench"])
-def test_generated_task_scripted_harness(generated_tasks, profile):
+def test_generated_task_scripted_harness(generated_tasks):
+    profile = "mini_swe"
     _, tasks, parent = generated_tasks
     output = parent / (profile + "-" + uuid.uuid4().hex[:8])
     result = subprocess.run([sys.executable, str(ROOT / "scripts/run_harbor_task.py"),

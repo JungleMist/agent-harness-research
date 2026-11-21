@@ -32,12 +32,9 @@ class Executor:
 @pytest.mark.parametrize("variant", ["plain", "bash_only", "spreadsheet"])
 @pytest.mark.parametrize("sampling", [{}, {"temperature": 0.4, "top_p": 0.75}])
 def test_sampling_reaches_all_harness_requests_and_serialized_config(tmp_path, monkeypatch, harness, variant, sampling):
-    config, _ = compose_config(ROOT / "configs/agents/mini_swe_harbor.yaml")
+    profiles = {"plain": "mini_swe_harbor", "bash_only": "mini_swe", "spreadsheet": "spreadsheetbench_swe"}
+    config, _ = compose_config(ROOT / "configs/agents" / f"{profiles[variant]}.yaml")
     config["harness"] = {"name": harness}
-    if variant != "plain":
-        config, _ = compose_config(ROOT / "configs/agents/spreadsheetbench_swe.yaml")
-        config["harness"] = {"name": harness}
-        config["extensions"][0]["tools"] = variant
     config["model"] = {"name": "openai/sampling-test", "cost_tracking": "ignore_errors",
                        "max_input_tokens": 256000, "max_output_tokens": 4000, **sampling}
     config["agent"]["step_limit"] = 2
@@ -65,14 +62,14 @@ def test_sampling_reaches_all_harness_requests_and_serialized_config(tmp_path, m
 
 def test_summary_requests_keep_sampling_and_explicit_summary_cap(monkeypatch):
     from agent_research.agents.mini_swe.adapter import MiniSweAdapter
-    from agent_research.agents.mini_swe.extensions import SpreadsheetModel
+    from agent_research.agents.mini_swe.extensions import ComposedModel
     from agent_research.common.config import extension_options
     from agent_research.common.llm import ChatTransport
     adapter = MiniSweAdapter(ROOT / "configs/agents/spreadsheetbench_swe.yaml")
     calls = []
     monkeypatch.setattr(litellm, "completion", lambda **kwargs: calls.append(kwargs) or "response")
     options = {"temperature": 0.25, "top_p": 0.9}
-    model = SpreadsheetModel(harness=extension_options(adapter.config, "spreadsheetbench_swe"),
+    model = ComposedModel(context_options=extension_options(adapter.config, "context_management"), ssb_tools=True,
         prompts=adapter.config["prompts"], max_input_tokens=256000, max_output_tokens=4000,
         model_name="openai/test", model_kwargs=options, cost_tracking="ignore_errors")
     model._request([], _summary=True, max_tokens=1200)

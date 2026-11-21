@@ -101,6 +101,17 @@ def test_step_limit_counts_and_is_not_success(tmp_path):
     same(runs[0][1], runs[1][1])
 
 
+def micro_fixture(agent_config, tmp_path):
+    """Exercise compatibility with existing snapshots using a test-local profile."""
+    data = yaml.safe_load(agent_config.read_text())
+    data["harness"] = {"name": "micro"}
+    if "prompt_config" in data:
+        data["prompt_config"] = str((agent_config.parent / data["prompt_config"]).resolve())
+    path = tmp_path / "micro_fixture.yaml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
 @pytest.mark.parametrize(("variant", "output"), [("bash_only", "x" * 3000), ("spreadsheet", "Sheets: ['A B']\n" + "x" * 3000)],
                          ids=["bash_only", "spreadsheet"])
 def test_spreadsheet_context_compaction_and_shared_budget(tmp_path, monkeypatch, variant, output):
@@ -108,20 +119,14 @@ def test_spreadsheet_context_compaction_and_shared_budget(tmp_path, monkeypatch,
                         len(text or "") if messages is None else sum(len(str(m.get("content", ""))) for m in messages))
     model = tmp_path / "model.yaml"
     model.write_text(yaml.safe_dump({"model": {"name": "openai/test", "max_input_tokens": 6000, "max_output_tokens": 4000}}))
-    agent = {"bash_only": ("configs/agents/mini_swe.yaml", "configs/agents/micro_spreadsheetbench.yaml"),
-             "spreadsheet": ("configs/agents/spreadsheetbench_swe.yaml", None)}[variant]
-    micro_config = agent[1]
-    if micro_config is None:
-        data = yaml.safe_load((ROOT / agent[0]).read_text())
-        data["harness"] = {"name": "micro"}
-        (tmp_path / "micro_spreadsheet.yaml").write_text(yaml.safe_dump(data))
-        micro_config = tmp_path / "micro_spreadsheet.yaml"
-    traces = [run(config, tmp_path, TASK, ScriptedExecutor(output), model_config=model) for config in (agent[0], micro_config)]
+    agent = ROOT / "configs/agents" / ("mini_swe.yaml" if variant == "bash_only" else "spreadsheetbench_swe.yaml")
+    traces = [run(config, tmp_path, TASK, ScriptedExecutor(output), model_config=model)
+              for config in (agent, micro_fixture(agent, tmp_path))]
     (_, mini), (_, micro) = traces
     same(mini, micro)
     for key in ("context_requests", "summary_usage", "context_compaction", "configuration"):
-        assert mini["info"]["baseline"][key] == micro["info"]["baseline"][key], key
-    baseline = micro["info"]["baseline"]
+        assert mini["info"]["context_management"][key] == micro["info"]["context_management"][key], key
+    baseline = micro["info"]["context_management"]
     assert baseline["context_compaction"] and (variant == "bash_only" or baseline["summary_usage"])
     actions = [m for m in micro["messages"] if m.get("role") == "assistant"]
     # Summary requests share the call budget and are counted as model calls.
@@ -135,9 +140,10 @@ def test_summary_budget_exhaustion_exits_identically(tmp_path, monkeypatch):
     model = tmp_path / "model.yaml"
     model.write_text(yaml.safe_dump({"model": {"name": "openai/test", "max_input_tokens": 6000, "max_output_tokens": 4000}}))
     traces = []
-    for config in ("configs/agents/mini_swe.yaml", "configs/agents/micro_spreadsheetbench.yaml"):
-        adapter = load_adapter(ROOT / config, model_config=model)
+    agent = ROOT / "configs/agents/spreadsheetbench_swe.yaml"
+    for config in (agent, micro_fixture(agent, tmp_path)):
+        adapter = load_adapter(config, model_config=model)
         traces.append(adapter.run(TASK, workdir=tmp_path, output=tmp_path / f"{adapter.manifest.name}.json", smoke=True,
-                                  executor=ScriptedExecutor("x" * 3000), step_limit=3)[1])
+                                  executor=ScriptedExecutor("x" * 3000), step_limit=5)[1])
     same(*traces)
     assert [t["messages"][-1]["extra"].get("baseline_exit_reason") for t in traces] == ["exit_cost_or_calls"] * 2

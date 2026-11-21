@@ -7,13 +7,27 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
-import time
 import uuid
 
-from jinja2 import StrictUndefined, Template
 
 from agent_research.common.execution import ExecutionEnvironment
-from agent_research.tools.function_calls import BASH_TOOL, ParseError, parse_function_call
+from agent_research.optimizations.base import ModuleManifest
+from agent_research.tools.function_calls import parse_function_call
+
+NAME = "ssb-tools"
+def validate_options(options: dict) -> None:
+    if set(options) != {"name"}:
+        raise ValueError("ssb-tools takes no options")
+
+
+MANIFEST = ModuleManifest(
+    name=NAME,
+    requires=frozenset({"transport.request", "parser.actions", "execution.middleware", "termination.stop"}),
+    layer="semantic",
+    validate_options=validate_options,
+    sources=("src/agent_research/tools/spreadsheet.py", "src/agent_research/tools/function_calls.py",
+             "src/agent_research/resources/spreadsheetbench_swe/view_xlsx.py"),
+)
 
 RESOURCE_ROOT = Path(__file__).resolve().parents[1] / "resources/spreadsheetbench_swe"
 
@@ -27,19 +41,15 @@ VIEW_TOOL = {"type": "function", "function": {"name": "view_xlsx", "description"
         "end_row": {"type": "integer", "description": "ending row number to view (1-based index, if not provided, views until the last row with data)"}}, "required": ["file_path"]}}}
 SUBMIT_TOOL = {"type": "function", "function": {"name": "submit", "description": "submits the current file",
     "parameters": {"type": "object", "properties": {}, "required": []}}}
-# SWE-agent config lists submit before view_xlsx after its built-in bash command.
-TOOLS = [BASH_TOOL, SUBMIT_TOOL, VIEW_TOOL]
-
-__all__ = ["BASH_TOOL", "VIEW_TOOL", "SUBMIT_TOOL", "TOOLS", "RESOURCE_ROOT", "ParseError", "parse_actions",
-           "tool_schemas", "render_observations", "SpreadsheetExecution"]
+# Preserve the source tool order following the harness's own Bash tool.
+SSB_TOOLS = [SUBMIT_TOOL, VIEW_TOOL]
 
 
-def tool_schemas(mode: str) -> list[dict]:
-    return deepcopy([BASH_TOOL] if mode == "bash_only" else TOOLS)
+def tool_schemas(bash_tool: dict) -> list[dict]:
+    return deepcopy([bash_tool, *SSB_TOOLS])
 
 
-def parse_actions(response, format_error_template: str | None = None, *, tools=None) -> list[dict]:
-    tools = TOOLS if tools is None else tools
+def parse_actions(response, format_error_template: str | None = None, *, tools) -> list[dict]:
     call_id, name, args = parse_function_call(response, tools, format_error_template)
     schema = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == name)
     if name == "bash":
@@ -51,39 +61,16 @@ def parse_actions(response, format_error_template: str | None = None, *, tools=N
     return [{"command": command, "tool_call_id": call_id, "tool": name, "arguments": args}]
 
 
-def render_observations(prompts: dict, message: dict, outputs: list[dict], template_vars: dict | None = None) -> list[dict]:
-    """SWE-agent observation templates; raw output is kept in extra for metrics and audits."""
-    rendered = []
-    for action, output in zip(message.get("extra", {}).get("actions", []), outputs):
-        text = output.get("output", "")
-        maximum = prompts.get("max_observation_length", 10000)
-        if not text.strip():
-            template = prompts["next_step_no_output_template"]
-        elif len(text) > maximum:
-            template = prompts["next_step_truncated_observation_template"]
-        else:
-            template = prompts["next_step_template"]
-        content = Template(template, undefined=StrictUndefined).render(observation=text,
-            max_observation_length=maximum, elided_chars=max(0, len(text) - maximum), **(template_vars or {}))
-        rendered.append({"role": "tool", "tool_call_id": action["tool_call_id"], "content": content,
-            "extra": {"raw_output": text, "returncode": output.get("returncode"),
-                      "exception_info": output.get("exception_info", ""), "timestamp": time.time(),
-                      **output.get("extra", {})}})
-    return rendered
-
-
 class SpreadsheetExecution(ExecutionEnvironment):
     """Install licensed helpers inside the execution environment, then delegate all calls.
 
     The helper path is unique per trial; there is no global install, pip call or run lock.
     submit prints the completion marker, keeping the successful-return/first-output-line rule.
     """
-    def __init__(self, environment, *, max_consecutive_timeouts=3, timeout_template: str, tools_enabled=True):
-        super().__init__(environment, max_consecutive_timeouts=max_consecutive_timeouts,
-                         timeout_template=timeout_template)
+    def __init__(self, environment, **kwargs):
+        super().__init__(environment, **kwargs)
         self.directory = "/tmp/agent-research-tools-" + uuid.uuid4().hex
         self.installed = False
-        self.tools_enabled = tools_enabled
 
     def _install(self):
         if self.installed:
@@ -100,15 +87,14 @@ class SpreadsheetExecution(ExecutionEnvironment):
         self.installed = True
 
     def execute(self, action, cwd="", *, timeout=None):
-        if self.tools_enabled:
-            self._install()
+        self._install()
         command = action.get("command", "")
-        prefix = "export PATH=" + shlex.quote(self.directory) + ":\"$PATH\"; " if self.tools_enabled else ""
+        prefix = "export PATH=" + shlex.quote(self.directory) + ":\"$PATH\"; "
         wrapped = dict(action, command=prefix + "export PIP_PROGRESS_BAR=off; " + command)
         return super().execute(wrapped, cwd=cwd, timeout=timeout)
 
     def serialize(self):
         result = super().serialize()
-        result.setdefault("info", {}).setdefault("baseline", {}).update({"tool_events": list(self.events), "tool_directory": self.directory if self.tools_enabled else None,
-            "viewer_sha256": hashlib.sha256((RESOURCE_ROOT / "view_xlsx.py").read_bytes()).hexdigest() if self.tools_enabled else None})
+        result.setdefault("info", {}).setdefault(NAME, {}).update({"tool_directory": self.directory,
+            "viewer_sha256": hashlib.sha256((RESOURCE_ROOT / "view_xlsx.py").read_bytes()).hexdigest()})
         return result

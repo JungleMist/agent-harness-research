@@ -4,7 +4,6 @@ from minisweagent.exceptions import LimitsExceeded, Submitted, TimeExceeded
 
 from agent_research.agents.base import ExitStatus, StopDecision
 from agent_research.common.execution import ExecutionEnvironment
-from agent_research.tools.spreadsheet import SpreadsheetExecution
 
 UPSTREAM_STOPS = {ExitStatus.SUBMITTED: Submitted, ExitStatus.LIMITS_EXCEEDED: LimitsExceeded,
                   ExitStatus.TIME_EXCEEDED: TimeExceeded}
@@ -25,10 +24,6 @@ class UpstreamStops:
 
 
 class MiniExecutionEnvironment(UpstreamStops, ExecutionEnvironment):
-    pass
-
-
-class SpreadsheetEnvironment(UpstreamStops, SpreadsheetExecution):
     pass
 
 
