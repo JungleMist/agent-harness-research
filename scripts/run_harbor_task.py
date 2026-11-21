@@ -62,7 +62,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
         config["model"] = {"resolved": True, "name": model, "base_url": resolved["base_url"],
                            "api_key": "${" + key_env + "}" if resolved["api_key"] else None,
                            "cost_tracking": adapter.resolve_cost_tracking(resolved["base_url"]),
-                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p"}},
+                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking"}},
                            **adapter.resolve_request_config()}
         config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall, command_timeout_seconds=command_timeout)
         # Historical file name; the snapshot may select any registered harness.

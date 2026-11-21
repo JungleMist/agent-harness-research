@@ -100,3 +100,38 @@ def test_model_profiles_and_snapshot_keep_sampling(tmp_path):
 def test_invalid_sampling_is_rejected(settings):
     with pytest.raises(ValueError, match="model\\."):
         resolve_sampling_config(settings)
+
+
+def test_thinking_default_sends_no_parameter():
+    from agent_research.common.llm import resolve_thinking_config
+    assert resolve_thinking_config() == {}
+    assert resolve_thinking_config({}) == {}
+    assert resolve_thinking_config({"thinking": True}) == {}
+    assert resolve_thinking_config({"thinking": None}) == {}
+
+
+def test_thinking_false_disables_reasoning_via_extra_body():
+    from agent_research.common.llm import resolve_thinking_config
+    assert resolve_thinking_config({"thinking": False}) == {
+        "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+
+
+def test_invalid_thinking_is_rejected():
+    from agent_research.common.llm import resolve_thinking_config
+    for value in (0, 1, "true", "false"):
+        with pytest.raises(ValueError, match="model\\.thinking"):
+            resolve_thinking_config({"thinking": value})
+
+
+def test_model_config_rejects_non_boolean_thinking(tmp_path, monkeypatch):
+    from agent_research.agents.mini_swe import adapter as mini
+    monkeypatch.setattr(mini, "load_dotenv", lambda *a, **k: None)
+    for key in ("AGENT_MODEL", "OPENAI_BASE_URL", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"agent": {"system_template": "t", "instance_template": "{{ task }}"},
+                                    "environment": {"timeout": 60},
+                                    "model": {"name": "openai/yaml", "thinking": "off"}}))
+    agent = mini.MiniSweAdapter(path)
+    with pytest.raises(ValueError, match="thinking"):
+        agent.resolve_model_config()

@@ -15,7 +15,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 REQUEST_DEFAULTS = {"retries": 20, "min_wait": 10.0, "max_wait": 120.0}
 SAMPLING_DEFAULTS = {"temperature": 0, "top_p": 1}
 MODEL_FIELDS = {"name", "base_url", "api_key", "cost_tracking", "request_timeout", "retry",
-                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "resolved"}
+                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "resolved"}
 API_ONLY_KEYS = {"extra", "message_type", "tags", "is_demo"}
 
 
@@ -28,7 +28,7 @@ def load_project_env(root, loader) -> None:
 def resolve_model_config(settings, model_name=None) -> dict:
     settings = settings or {}
     if not isinstance(settings, dict) or set(settings) - MODEL_FIELDS:
-        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p")
+        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p/thinking/enable_thinking")
     resolved_snapshot = settings.get("resolved", False)
     if type(resolved_snapshot) is not bool:
         raise ValueError("model.resolved must be a boolean")
@@ -50,6 +50,11 @@ def resolve_model_config(settings, model_name=None) -> dict:
                 "api_key": value("api_key", "OPENAI_API_KEY")}
     if not resolved["name"]:
         raise ValueError("Set model.name in the model config, --model, or AGENT_MODEL")
+    if "enable_thinking" in settings:
+        resolve_thinking_config(settings)
+    thinking = settings.get("thinking")
+    if thinking is not None and not isinstance(thinking, bool):
+        raise ValueError("model.thinking must be a boolean or null")
     return resolved
 
 
@@ -63,6 +68,28 @@ def resolve_sampling_config(settings=None) -> dict:
                 or not math.isfinite(value) or not 0 <= value <= upper):
             raise ValueError(f"model.{field} must be a finite number between 0 and {upper}")
     return result
+
+
+def resolve_thinking_config(settings=None) -> dict:
+    """Translate model.thinking into request kwargs for reasoning-mode control.
+
+    ``True`` (default; null counts as unset) keeps the current behavior and sends
+    nothing: the endpoint's chat-template default applies. ``False`` explicitly
+    disables reasoning for OpenAI-compatible endpoints (vLLM
+    ``chat_template_kwargs.enable_thinking``).
+    """
+    settings = settings or {}
+    if "enable_thinking" in settings:
+        value = settings["enable_thinking"]
+        if type(value) is not bool or settings.get("thinking") is not None:
+            raise ValueError("Use a boolean model.enable_thinking without model.thinking")
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": value}}}
+    thinking = settings.get("thinking", True)
+    if thinking is False:
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    if thinking is not True and thinking is not None:
+        raise ValueError("model.thinking must be a boolean or null")
+    return {}
 
 
 def resolve_cost_tracking(settings, base_url) -> str:
