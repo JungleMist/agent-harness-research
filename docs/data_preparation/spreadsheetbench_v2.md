@@ -87,6 +87,11 @@ golden 由 Harbor 在 Oracle / verifier 阶段提供，不进入 agent 镜像。
 重算临时副本。`reward.json` 保留二值 `reward`、`regression_accuracy`、
 `modification_accuracy`，沿用四位小数及 regression >= 0.998 的规则。
 缺失/损坏提交按原评分器给零分；重算等基础设施异常不输出 reward，交由 Harbor 记录异常。
+（2026-11-11）损坏提交的判定：输出缺少 `[Content_Types].xml` 或 `xl/workbook.xml`（如 openpyxl 保存中途失败留下的
+残缺 zip），或 input/golden 重算成功而唯独输出无法被 LibreOffice 打开/重算，均为模型失败：删除临时副本后交原评分器
+计零分，`result.json` 记 `invalid_output: true`（不使用未重算的缓存值）。只有 input/golden 重算失败或服务无法启动
+才算基础设施异常。已生成数据集中的 `tests/grade.py` 已同步为新模板；`conversion_manifest.json` 的
+`adapter_resources_sha256` 仅为转换时出处记录，未重写。
 Oracle 复制 golden，只验证包装/评分；nop 与脚本模型 smoke 不代表真实模型能力，也不证明历史实验分数等价。
 
 默认测试不依赖外部原始数据、Docker 或模型 API：

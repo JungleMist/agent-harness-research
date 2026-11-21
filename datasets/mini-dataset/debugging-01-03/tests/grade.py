@@ -7,7 +7,11 @@ import shutil
 import tempfile
 import traceback
 from pathlib import Path
-from zipfile import is_zipfile
+from zipfile import BadZipFile, ZipFile, is_zipfile
+
+
+# Parts without which no spreadsheet application can open an OOXML workbook.
+REQUIRED_PARTS = {"[Content_Types].xml", "xl/workbook.xml"}
 
 
 FIXTURES = Path(__file__).resolve().parent
@@ -20,8 +24,19 @@ def load_module(name, path):
     return module
 
 
+def is_workbook_package(path):
+    """A zip is not enough: a failed openpyxl save can leave a partial archive."""
+    if not is_zipfile(path):
+        return False
+    try:
+        with ZipFile(path) as archive:
+            return REQUIRED_PARTS <= set(archive.namelist())
+    except (BadZipFile, OSError):
+        return False
+
+
 def recalculate(paths):
-    """Use the original UNO implementation, with explicit failure detection."""
+    """Use the original UNO implementation; return the paths that were not recalculated."""
     lo = load_module("benchmark_recalculation", FIXTURES / "open_spreadsheet.py")
     before = {p: p.stat().st_mtime_ns for p in paths}
     try:
@@ -30,9 +45,7 @@ def recalculate(paths):
         lo.batch_open_files([str(p) for p in paths])
         # The upstream helper logs and swallows errors; require every file to
         # have been replaced by its freshly recalculated temporary workbook.
-        failed = [str(p) for p in paths if p.stat().st_mtime_ns == before[p] or not is_zipfile(p)]
-        if failed:
-            raise RuntimeError(f"LibreOffice did not save recalculated workbooks: {failed}")
+        return [p for p in paths if p.stat().st_mtime_ns == before[p] or not is_zipfile(p)]
     finally:
         lo.stop_libreoffice_service()
 
@@ -57,12 +70,27 @@ def grade(output_dir: Path, *, refresh=True) -> dict:
         if delivered.is_file():
             shutil.copyfile(delivered, output)
         formula_mode = config["category"] == "Debugging" and "Embedded" in config["input_name"]
-        if refresh and not formula_mode and output.is_file() and is_zipfile(output):
-            recalculate([inputs, golden, output])
+        invalid = None
+        if output.is_file() and not is_workbook_package(output):
+            invalid = "output is not a complete xlsx package"
+        if refresh and not formula_mode and output.is_file() and invalid is None:
+            failed = recalculate([inputs, golden, output])
+            references = [str(p) for p in failed if p != output]
+            if references:
+                # Reference workbooks are fixtures: failing them is infrastructure.
+                raise RuntimeError(f"LibreOffice did not save recalculated workbooks: {references}")
+            if failed:
+                invalid = "LibreOffice could not open or recalculate the output workbook"
+        if invalid is not None:
+            # An unusable agent artifact is a model failure scored 0, never stale cached values.
+            output.unlink()
         result, missing = evaluator.process_single_item(
             record, str(work), str(outputs), {}, config["category"]
         )
-    return {**result, "missing_output": missing, "comparison": "formula" if formula_mode else "value"}
+        if invalid is not None:
+            result["error_message"], missing = invalid, False
+    return {**result, "missing_output": missing, "invalid_output": invalid is not None,
+            "comparison": "formula" if formula_mode else "value"}
 
 
 def main():
