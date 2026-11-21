@@ -256,3 +256,57 @@ def test_single_task_help_has_no_dataset_options():
     assert result.returncode == 0
     assert "--task" in result.stdout and "--smoke" in result.stdout
     assert all(flag not in result.stdout for flag in ("--dataset", "--workers", "--dry-run"))
+
+
+@pytest.mark.parametrize("failure", ["RepeatedFormatError", "AgentTimeoutError"])
+def test_agent_failure_is_scored_and_available_to_l1(tmp_path, monkeypatch, failure):
+    from agent_research.optimizations.self_improvement import collect_evidence
+
+    dataset = tmp_path / "dataset"
+    task_directory(dataset, "format-failure")
+    task_directory(dataset, "graded")
+
+    async def launch(*command, **kwargs):
+        output = Path(command[command.index("--output") + 1])
+        trial = output / "jobs/job/trial"
+        trial.mkdir(parents=True)
+        bad = output.name == "format-failure"
+        record = {"trial_name": "trial", "task_name": output.name, "agent_result": {"metadata": {
+            "exit_status": "RepeatedFormatError" if bad else "Submitted"}},
+            "exception_info": {"exception_type": "RuntimeError",
+                               "exception_message": "mini-SWE-agent exited with RepeatedFormatError"} if bad else None,
+            "verifier_result": None if bad else {"rewards": {"reward": 1, "modification_accuracy": 1}}}
+        if bad and failure == "AgentTimeoutError":
+            record["agent_result"] = None
+            record["exception_info"] = {"exception_type": failure}
+            record["verifier_result"] = {"rewards": {"reward": 1, "modification_accuracy": 0.25}}
+        (trial / "result.json").write_text(json.dumps(record))
+        (trial / "trajectory.json").write_text('{"steps":[{"source":"agent","message":"attempt"}]}')
+        (output / "run_protocol.json").write_text('{"run_status":"completed"}')
+        stream = asyncio.StreamReader()
+        stream.feed_eof()
+
+        async def wait():
+            return 0
+
+        return SimpleNamespace(stdout=stream, wait=wait)
+
+    monkeypatch.setattr(dataset_runner.asyncio, "create_subprocess_exec", launch)
+    output = tmp_path / "run"
+    result = asyncio.run(dataset_runner.run_dataset(dataset, output, smoke=True))
+    assert result["errors"] == 0 and result["completed"] == 2
+    assert result["reward_metrics"]["reward"] == {"mean": 0.5, "scored_tasks": 2}
+    assert result["reward_metrics"]["modification_accuracy"]["scored_tasks"] == (2 if failure == "AgentTimeoutError" else 1)
+    if failure == "AgentTimeoutError":
+        task = next(item for item in result["tasks"] if item["task"] == "format-failure")
+        assert task["verifier_rewards"]["reward"] == 1
+        assert task["rewards"] == {"reward": 0, "modification_accuracy": 0.25}
+    _, signals, excerpts, _tool_errors = collect_evidence(output, dataset, {"format-failure", "graded"}, smoke=True)
+    failed = next(item for item in signals if item["task"] == "format-failure")
+    assert (failed["outcome"], failed["reward"], failed["reward_source"]) == ("failed", 0, "model_failure")
+    assert any(item["task"] == "format-failure" for item in excerpts)
+
+
+def test_timeout_without_verifier_reward_is_still_an_error():
+    with pytest.raises(ValueError, match="verifier did not return valid rewards"):
+        dataset_runner.agent_timeout_score({"exception_info": {"exception_type": "AgentTimeoutError"}})
