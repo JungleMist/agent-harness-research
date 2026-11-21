@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RSI L1+L2 在线运行分析（2026-11-11 – 2026-11-16）</title>
+<style>
+  :root{
+    --ink:#1a1f2e; --muted:#5b6472; --line:#dde3ea; --bg:#f7f8fa; --card:#ffffff;
+    --blue:#2b6cb0; --green:#276749; --red:#c53030; --amber:#9c5708; --purple:#553c9a;
+    --chip:#eef2f7;
+  }
+  *{box-sizing:border-box}
+  body{font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+       color:var(--ink); background:var(--bg); margin:0; line-height:1.65; font-size:15px}
+  .wrap{max-width:1080px; margin:0 auto; padding:32px 28px 80px}
+  header.hero{background:linear-gradient(135deg,#1f2d4d 0%,#2b4a7d 60%,#33619f 100%); color:#fff;
+       border-radius:14px; padding:34px 36px 28px; margin-bottom:28px}
+  header.hero h1{margin:0 0 8px; font-size:26px; letter-spacing:.5px}
+  header.hero .sub{opacity:.92; font-size:14.5px}
+  .meta{display:flex; flex-wrap:wrap; gap:10px; margin-top:16px}
+  .meta span{background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.25);
+       padding:3px 12px; border-radius:999px; font-size:12.5px}
+  h2{font-size:20px; margin:44px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line)}
+  h2 .no{color:var(--blue); margin-right:8px; font-variant-numeric:tabular-nums}
+  h3{font-size:16.5px; margin:26px 0 10px}
+  p{margin:8px 0}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 22px; margin:14px 0}
+  .kv{display:grid; grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:12px; margin:16px 0}
+  .kv .box{background:var(--card); border:1px solid var(--line); border-left:4px solid var(--blue);
+       border-radius:10px; padding:12px 16px}
+  .kv .num{font-size:23px; font-weight:700; font-variant-numeric:tabular-nums}
+  .kv .lbl{font-size:12.5px; color:var(--muted); margin-top:2px}
+  .kv .box.g{border-left-color:var(--green)} .kv .box.r{border-left-color:var(--red)}
+  .kv .box.a{border-left-color:var(--amber)} .kv .box.p{border-left-color:var(--purple)}
+  table{border-collapse:collapse; width:100%; margin:12px 0; background:var(--card);
+        border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.5px}
+  th,td{padding:7px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top}
+  th{background:#eef2f7; font-weight:600; font-size:12.5px; color:#33415c; white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.n,th.n{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap}
+  .tag{display:inline-block; padding:1px 9px; border-radius:999px; font-size:11.5px; font-weight:600; white-space:nowrap}
+  .ok{background:#e3f2e8; color:var(--green)} .bad{background:#fde8e8; color:var(--red)}
+  .warn{background:#fdf1de; color:var(--amber)} .info{background:#e3edf8; color:var(--blue)}
+  .mute{background:#eef0f3; color:var(--muted)}
+  code{background:var(--chip); padding:1px 6px; border-radius:5px; font-size:12.5px;
+       font-family:"SF Mono",Consolas,"JetBrains Mono",monospace}
+  pre{background:#10141f; color:#dbe4f3; padding:14px 16px; border-radius:10px; overflow:auto;
+      font-size:12.5px; line-height:1.55; font-family:Consolas,"JetBrains Mono",monospace}
+  pre code{background:none; padding:0; color:inherit}
+  .verdict{border-left:4px solid var(--blue); background:#f0f6fd; padding:12px 16px; border-radius:8px; margin:14px 0}
+  .verdict.red{border-left-color:var(--red); background:#fdf3f3}
+  .verdict.green{border-left-color:var(--green); background:#f2f9f4}
+  .verdict.amber{border-left-color:var(--amber); background:#fdf8ef}
+  .bar{height:14px; background:#e6ebf2; border-radius:7px; position:relative; min-width:130px}
+  .bar>span{position:absolute; inset:0 auto 0 0; border-radius:7px}
+  .b-blue{background:#4d8fd3} .b-red{background:#e07b7b} .b-green{background:#5aab77} .b-amber{background:#dfa643}
+  .legend{font-size:12px; color:var(--muted); margin-top:4px}
+  .two{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+  @media (max-width:860px){.two{grid-template-columns:1fr}}
+  ul{margin:8px 0; padding-left:22px}
+  li{margin:5px 0}
+  .foot{margin-top:48px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px}
+  .anchor{font-size:12px; color:var(--muted)}
+  .toggle{color:var(--muted); font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>RSI L1+L2 在线运行分析报告</h1>
+  <div class="sub">窗口：2026-11-11 – 2026-11-16 · 数据集：datasets/Debugging（100 任务 × 10 批次）· 机制：online · 策略：l1_l2</div>
+  <div class="meta">
+    <span>5 个运行</span><span>37 次进化</span><span>211 条 lesson</span><span>分析日期 2026-11-19</span><span>record-only 协议（无锁）</span>
+  </div>
+</header>
+
+<h2 id="tldr"><span class="no">0</span>核心结论（TL;DR）</h2>
+<div class="card">
+<ul>
+  <li><b>错误信息召回率：</b>除 <code>20261111</code> 运行（tool_errors 采集功能尚未实现，召回 0%，207 个错误事件全部丢失）外，其余 4 个运行对含错任务的<b>任务级召回 100%</b>，且 corpus 采集的事件数 ≥ 独立扫描基线（超集检测）。真正的瓶颈不在采集，而在<b>入选层</b>：每轮观察预算只允许 4 个去重签名进入 LLM 观察输入，最高一轮采集 105 个事件只入选 4 个（3.8%）。</li>
+  <li><b>Coach 基础设施错误：</b>模型因子完全主导教练成功率。<b>qwen3.5-9B 教练 18/18 次 trial 全部产出候选</b>（仅 1 次格式 nudge、0 次异常退出）；<b>qwen3.8-27B 教练 19 次 trial 仅 2 次产出候选（10.5%）</b>——13 次 RepeatedFormatError（连续 3 轮无合法工具调用）、1 次 wall-time 超时（直接导致整个 <code>20261115-102351</code> 实验崩溃）、3 次超限无产物。27B 作为被试模型时同样大规模格式失败（134/400 次 trial RepeatedFormatError、261 次 AgentTimeoutError），是同一根因。</li>
+  <li><b>Lesson 一致性 / 幻觉率：</b>211 条 lesson 的证据引用 <b>0 条伪造 ID</b>（宿主校验有效；L2 区块另有 2 次因"引用未知证据"被拒绝）。逐条人工裁决 7 个低词汇落地案例后确认：<b>约 1.4%（3 条）存在错误归因或无证据支撑的断言</b>，其余为可辩护的泛化或启发式误报。另一致性风险是<b>语料漂移</b>：1111 运行的 lesson 包 9 轮中只有 2 个版本（完全冻结），1113 运行中期每轮换血 4-5 条。</li>
+  <li><b>下游影响：</b>注入覆盖率 100%（第 2 批起），lesson 留下<b>可检出的行为痕迹</b>（sheetnames 关键词使用 RSI 流显著高于 control，最高 5.3 倍）但<b>未转化为分数</b>：9B 两个运行配对差 Δreg = −0.020 / +0.080（26/24/50、27/22/51 better/worse/tie，符号检验均不显著）；针对格式错误的 lesson 没有降低格式错误率（RSI ≈ control，27B 上 RSI 略差）。<b>27B 两个 cell 基线全 0 分</b>（全部任务 AgentTimeoutError / RepeatedFormatError），按协议属"基线接近 0、无分析意义"，Δ 恒为 0。</li>
+</ul>
+</div>
+
+<h2 id="runs"><span class="no">1</span>运行清单与协议差异</h2>
+<p>5 个运行全部来自 <code>scripts/run_rsi_experiment.py</code>（mechanism=online, strategy=l1_l2, batch_size=10, shuffle_seed=42, rounds=2, test_round=2），数据集 <code>datasets/Debugging</code> 100 个任务，每批 10 题，双流（control 固定配置 / rsi 注入进化状态），前 9 批结束后各做一次 L1+L2 进化，第 10 批为终评。</p>
+<table>
+<tr><th>运行</th><th>模型</th><th>状态</th><th class="n">批次/进化</th><th>L2 决策分布</th><th>说明</th></tr>
+<tr><td><code>…20261111-124710</code></td><td>openai/qwen3.5-9b</td><td><span class="tag ok">completed</span></td><td class="n">10 / 9</td><td><span class="tag ok">accepted ×9</span></td><td>observer 无 tool_errors 通道；coach wall=180s</td></tr>
+<tr><td><code>…20261113-092143</code></td><td>openai/qwen3.5-9b</td><td><span class="tag ok">completed</span></td><td class="n">10 / 9</td><td><span class="tag ok">accepted ×7</span> <span class="tag bad">rejected ×2</span></td><td>tool_errors 通道首次启用；2 次候选因引用未知证据被宿主拒绝</td></tr>
+<tr><td><code>…20261115-102351</code></td><td>openai/qwen3.8-27b</td><td><span class="tag bad">failed（b1 后中止）</span></td><td class="n">1 / 1</td><td><span class="tag bad">failed ×1</span></td><td>coach 180s wall 超时 → RuntimeError，整轮实验中止</td></tr>
+<tr><td><code>…20261115-184526</code></td><td>openai/qwen3.8-27b</td><td><span class="tag warn">completed（resume 后）</span></td><td class="n">10 / 9</td><td><span class="tag bad">coach_failed ×8</span> <span class="tag bad">rejected ×1</span></td><td>原运行在 b9 因 observer synthesis 触 1200 token 上限崩溃；2026-11-18 恢复（3 次尝试，前 2 次 provenance 校验拒绝）</td></tr>
+<tr><td><code>…20261116-225407</code></td><td>openai/qwen3.8-27b</td><td><span class="tag ok">completed</span></td><td class="n">10 / 9</td><td><span class="tag ok">accepted ×2</span> <span class="tag bad">coach_failed ×5</span> <span class="tag bad">rejected ×2</span></td><td>新 observer 预算（synthesis 4096 + output_retries=2）+ coach wall=600s、thinking=true</td></tr>
+</table>
+<p class="toggle">协议差异（record-only）：11-15 起 observer 配置从 <code>output_tokens:1200</code> 拆分为 <code>observation_output_tokens:1200 + synthesis_output_tokens:4096 + max_evidence_ids_per_lesson:3 + output_retries:2</code>；coach 增加显式 <code>thinking:true</code> 且 wall_seconds 180→600。27B 的 coach/subject 失败均发生在协议升级<em>之后</em>的 184526/1121616 运行中，说明升级只解决了 observer 一侧。</p>
+
+<h2 id="recall"><span class="no">2</span>专题一：错误信息召回率</h2>
+<h3>2.1 测量方法</h3>
+<p>以独立启发式（nonzero <code>&lt;returncode&gt;</code>、Traceback、命令超时取消、格式错误 nudges 四类规则）直接扫描双流全部原生轨迹 <code>*.trajectory.json</code> 作为"实际存在"的基线，与每轮 <code>corpus.json → tool_errors[]</code>（<code>optimizations/rsi_tool_errors.py</code> 的正则采集器产出）对比。采集器对"每条失败工具消息一个事件"计数，允许双重规则命中，因此事件数天然 ≥ 基线。</p>
+
+<h3>2.2 结果</h3>
+<table>
+<tr><th>运行</th><th class="n">含错任务（采集/实际）</th><th class="n">任务级召回</th><th class="n">事件（采集/独立基线）</th><th class="n">入选观察预算</th><th>错误类型构成（采集侧）</th></tr>
+<tr><td>20261111（9b）</td><td class="n">0 / 67</td><td class="n"><b style="color:var(--red)">0%</b></td><td class="n">0 / 207</td><td class="n">—</td><td>（功能未上线：traceback 147 + call_format 60 全部漏采）</td></tr>
+<tr><td>20261113（9b）</td><td class="n">71 / 69</td><td class="n"><span class="tag ok">100%</span></td><td class="n">413 / 390</td><td class="n">36 / 413 = 8.7%</td><td>traceback_rc0 340（82%）· call_format 50（12%）</td></tr>
+<tr><td>20261115-102351（27b）</td><td class="n">10 / 10</td><td class="n"><span class="tag ok">100%</span></td><td class="n">40 / 35</td><td class="n">4 / 40 = 10%</td><td>call_format 32（80%）· traceback 3</td></tr>
+<tr><td>20261115-184526（27b）</td><td class="n">79 / 79</td><td class="n"><span class="tag ok">100%</span></td><td class="n">285 / 284</td><td class="n">36 / 285 = 12.6%</td><td>call_format 248（87%）· execution_rc 28 · traceback 8</td></tr>
+<tr><td>20261116（27b）</td><td class="n">84 / 84</td><td class="n"><span class="tag ok">100%</span></td><td class="n">322 / 321</td><td class="n">36 / 322 = 11.2%</td><td>call_format 282（88%）· execution_rc 34 · traceback 5</td></tr>
+</table>
+
+<div class="two">
+<div class="card">
+<h3>2.3 两层漏斗</h3>
+<p><b>采集层</b>：20261113 起设计目标达成——所有含错任务都进入语料，事件级为独立基线的超集（1105/1030）。</p>
+<p><b>入选层</b>是真正的瓶颈：<code>select_tool_errors</code> 按去重签名只保留前 <code>(max_excerpts+1)//2 = 4</code> 条非基础设施错误进入 LLM 观察输入。最极端案例：20261113 b9 采集 105 个事件（同一 traceback 类错误反复出现）→ 仅 4 个签名入选。也就是说 <b>observer 每轮只能看到 ≤4 种失败模式</b>，剩余 90%+ 的错误多样性既不进观察也不进 lesson。</p>
+<p class="legend">注：20261111 运行的 lesson 因此只能依据 8 条轨迹摘录生成（无工具错误证据），其 lesson 的"证据锚定质量"显著弱于后续运行（见 §4）。</p>
+</div>
+<div class="card">
+<h3>2.4 错误类型跨模型迁移（次效应）</h3>
+<div style="margin:6px 0">
+  <div style="font-size:12.5px;color:var(--muted)">qwen3.5-9b（20261113，n=390 实际事件）</div>
+  <div class="bar" style="margin:4px 0"><span class="b-green" style="width:87%"></span></div>
+  <div class="legend">traceback_rc0（Python 异常）≈87% · call_format ≈13%</div>
+</div>
+<div style="margin:6px 0">
+  <div style="font-size:12.5px;color:var(--muted)">qwen3.8-27b（184526+1121616 合并，n=605 实际事件）</div>
+  <div class="bar" style="margin:4px 0"><span class="b-red" style="width:88%"></span></div>
+  <div class="legend">call_format（无合法工具调用）≈88% · execution_rc ≈10% · traceback ≈2%</div>
+</div>
+<p>两个 cell 的失败模式结构性不同：9B 能稳定产出工具调用但代码写错；27B 的首要失败是<b>工具调用格式本身</b>。而现有 lesson 的动作面恰好只能提示行为，不能修复 27B 的格式不稳定性——这解释了 §5 中 27B cell 的零效应。</p>
+</div>
+</div>
+
+<div class="verdict amber"><b>结论：</b>采集召回已达标（100% 任务级 / 事件超集）；20261111 运行是历史空窗（功能 11-13 才上线），其结论不能与后续运行混合比较。改进空间在入选层预算：4 签名/轮 对 20-105 事件/轮 明显过窄，且去重键包含完整 diagnostic 文本，几乎不做同型聚合。</div>
+
+<h2 id="infra"><span class="no">3</span>专题二：Coach / Observer 基础设施错误</h2>
+
+<h3>3.1 Observer（L1 观察管线）</h3>
+<div class="kv">
+  <div class="box g"><div class="num">334</div><div class="lbl">观察请求总数（81+81+9+82+81）</div></div>
+  <div class="box g"><div class="num">0</div><div class="lbl">传输层失败（retry/status≠success）</div></div>
+  <div class="box a"><div class="num">1</div><div class="lbl">synthesis 触顶 1200 token（致命）</div></div>
+  <div class="box"><div class="num">523k / 46k</div><div class="lbl">观察输入/输出 token 合计</div></div>
+</div>
+<p>传输层零失败；除 184526 b9 那次触顶的 synthesis（legacy 记录，无 finish_reason）外，所有可判定状态的调用均为 <code>finish=stop / status=validated</code>，<b>schema 校验零重试</b>——2026-11-16 的 output_retries 机制在正常运行中从未被触发（retries=0）。</p>
+<h4>唯一致命事件：20261115-184526 的 synthesis 输出爬升 → 触顶崩溃 → 恢复链</h4>
+<pre>synthesis completion_tokens 按轮次（旧协议 cap=1200）：
+b1    b2    b3    b4    b5     b6    b7    b8     b9
+450 → 669 → 838 → 950 → 1040 → 971 → 971 → 1109 → <b style="color:#e07b7b">1200（触顶，JSON 截断）</b>
+                                                        ↓ run failed: "L1 observer did not return a complete JSON object"
+resume（2026-11-18）：复用 8 条 observation 记录 + synthesis 4096 cap 重跑 → 792 tokens，validated ✓
+恢复尝试 3 次：#1 被 "Observer subject does not match source batch" 拒绝 ×2（provenance 校验，11-18 修正后才放行）
+</pre>
+<p>根因是<b>结构性预算错配</b>：synthesis 输入随轮次累积（上一轮 pack 全文 + 新证据），输出 token 需求同步增长，1200 上限在 b9 被击穿。4096 的新上限 + 8 条 observation 复用验证了 stage-level resume 设计按预期工作（<code>reused_calls: 8</code>）。教训包不变式"每轮读取上一个 pack"使输出需求单调增长——若未来把 max_lessons 调大或轮数增加，同样机制会再次触顶。</p>
+
+<h3>3.2 Coach（L2 教练 trial）——模型因子完全主导</h3>
+<table>
+<tr><th>运行 / 模型</th><th class="n">trials</th><th class="n">产出候选</th><th>RepeatedFormatError</th><th>Wall-time 超时</th><th>超限无产物</th><th>候选证据幻觉（被拒）</th></tr>
+<tr><td>20261111 · 9b</td><td class="n">9</td><td class="n">9</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td></tr>
+<tr><td>20261113 · 9b</td><td class="n">9</td><td class="n">9</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n"><b>2</b>（"must cite known evidence"）</td></tr>
+<tr><td>20261115-102351 · 27b</td><td class="n">1</td><td class="n">0</td><td class="n">0</td><td class="n"><b>1</b>（180s，Run 崩溃）</td><td class="n">0</td><td class="n">0</td></tr>
+<tr><td>20261115-184526 · 27b</td><td class="n">9</td><td class="n">0</td><td class="n"><b>8</b></td><td class="n">0</td><td class="n">1</td><td class="n">0</td></tr>
+<tr><td>20261116 · 27b</td><td class="n">9</td><td class="n">2</td><td class="n"><b>5</b></td><td class="n">0</td><td class="n">2</td><td class="n">0</td></tr>
+</table>
+<div class="two">
+<div class="card">
+<p><b>9B 教练是可靠仪器</b>：18 次 trial 全部产出候选，仅 1 次 "No tool calls found" nudge，全部 accepted 或被确定性校验拒绝（拒绝原因见 §4.3）。教练 token 消耗 1.61M/1.76M 输入（大头是反复浏览语料）。</p>
+<p><b>27B 教练基本不可用</b>：19 次 trial 仅 2 次产出候选（均在 1121616 的 b1/b2，且以 LimitsExceeded 收场）。失败形态统一：模型连续 3 轮不产出合法工具调用 → <code>RepeatedFormatError</code>（13 次）；每次失败 trial 平均触发 2.8–3.0 次 "No tool calls found" nudge 仍无法恢复。</p>
+</div>
+<div class="card">
+<p><b>27B 的失败模式在 subject 侧复现</b>（同一模型同一 harness）：</p>
+<table>
+<tr><th>27B 运行</th><th class="n">RepeatedFormatError</th><th class="n">AgentTimeoutError</th><th class="n">正常结束</th></tr>
+<tr><td>184526（200 trial）</td><td class="n">88</td><td class="n">110</td><td class="n">2</td></tr>
+<tr><td>1121616（200 trial）</td><td class="n">46</td><td class="n">151</td><td class="n">3</td></tr>
+</table>
+<p class="legend">102351：16 timeout + 3 RFE + 1 正常。27B 在 Debugging 任务上几乎无法在 1800s 内完成——瓶颈是格式失败后的重试消耗与超长探索，不是算力。</p>
+<p><b>隔离语义按设计工作</b>：coach 失败被记录为 <code>coach_failed_l1_only</code> 并降级为仅 L1 注入，实验继续；102351 的 <code>status=failed / error_type=RuntimeError</code> 属于降级机制上线前的行为，之后未再出现整轮崩溃。</p>
+</div>
+</div>
+<div class="verdict red"><b>结论：</b>L2 的"自我教练"构念在 27B cell 上没有被执行面支撑——不是教练提示词问题（184526 与 1121616 已把 wall 从 180s 放宽到 600s 并显式 thinking:true，无效），而是模型无法稳定产出工具调用。<b>27B 的 Δ(L2−L1) 在本轮无法估计</b>；若要救活 27B 教练，需要的是 harness 侧的格式容错（如 nudge 上限放宽 + 更强的输出约束），而这是 protocol 变更，不是剂量调整。</div>
+
+<h2 id="hallucination"><span class="no">4</span>专题三：Lesson 语料一致性 / 幻觉率</h2>
+<h3>4.1 三层审计</h3>
+<p>对全部 37 次进化产出的 <b>211 条 lesson</b>（54+50+5+51+51）做三层审计：</p>
+<table>
+<tr><th>审计层</th><th>方法</th><th>结果</th></tr>
+<tr><td>① 证据引用有效性</td><td>lesson.evidence_ids 是否都存在于该 run 的语料（signals ∪ tool_errors，跨轮全局映射）</td><td><span class="tag ok">211/211 有效，0 条伪造 ID</span>（宿主校验在起作用；L2 区块另有 2 次候选因引用未知证据被确定性拒绝）</td></tr>
+<tr><td>② 词汇落地度</td><td>lesson 文本与所引证据内容（diagnostic/observation/轨迹摘录）的实义词重叠率 + 引号短语命中</td><td>均值 0.34 / 0.38 / 0.26 / 0.43 / 0.36（依次 1111 / 1113 / 102351 / 184526 / 1121616）；引号短语命中 33/47</td></tr>
+<tr><td>③ 人工裁决</td><td>对全部低落地（≤0.10）与零引号命中案例逐条调取证据原文核对</td><td>7 例中 3 例确认问题（§4.2），4 例为启发式误报（泛化改述，实际有据）</td></tr>
+</table>
+
+<h3>4.2 确认的幻觉 / 错误归因（3/211 ≈ 1.4%）</h3>
+<table>
+<tr><th>运行 / 轮</th><th>lesson 断言</th><th>证据原文</th><th>裁决</th></tr>
+<tr><td>20261113 b1、b2 重复注入</td><td>"openpyxl workbook has empty sheets with max_row/max_column of 0"（空表导致）</td><td><code>IndexError: 0 is not a valid coordinate or range</code>；同一观测显示 sheet 有 Rows: 95 —— 代码用 0 作坐标访问，与空表无关</td><td><span class="tag bad">错误归因</span>：把"坐标用 0"虚构为"空表 max_row=0"</td></tr>
+<tr><td>20261113 b6、b7 重复注入</td><td>"Tool call fails due to <b>incomplete JSON in bash arguments</b> causing SyntaxError"</td><td><code>/tmp/fix_references.py line 33: SyntaxError: invalid syntax</code> —— Python 源码中公式字符串引号失衡，与 JSON 参数无关</td><td><span class="tag bad">错误归因</span>：Python 语法错误被虚构为 JSON 参数问题</td></tr>
+<tr><td>20261115-184526 b3、b4 重复注入</td><td>"Bash commands are <b>truncated mid-string</b>…"（命令被截断）</td><td><code>IndexError: tuple index out of range</code>（stdin 第 23 行）；证据中无任何截断迹象</td><td><span class="tag warn">无证据支撑</span>：可疑的机制性解释，引用证据无法验证</td></tr>
+</table>
+<p class="legend">三条全部跨轮重复注入（重复 2 次），说明错误 lesson 一旦生成就会固化为语料的一部分——当前"上一轮 pack 参与综合"的机制只会强化、不会自愈。</p>
+
+<h3>4.3 其余风险与误报（供校准）</h3>
+<div class="two">
+<div class="card">
+<h4>启发式误报（实际有据，证明审计器需要人工复核）</h4>
+<ul>
+  <li><b>iter_cells</b>（1113 b5 区块）：语料 b2 确有 <code>AttributeError: 'Worksheet' object has no attribute 'iter_cells'</code> → 有据 ✓</li>
+  <li><b>grep <code>|| true</code></b>（102351）：调用参数显示 <code>grep -o '&lt;dataTable…&gt;' sheet1.xml</code> rc=1（无匹配）→ 有据 ✓</li>
+  <li><b>文件名变换</b>（184526 b1）：证据 <code>wrote /tmp/Ex_3_-_PF_PandL.txt</code> 后 <code>cat: /tmp/Ex_3_-_PF_P_L.txt: No such file or directory</code> → 有据 ✓</li>
+  <li><b>max_column 形参</b>（1113 b5 区块）：9 条轨迹含 max_column + TypeError → 有据（引 8 条摘录而非 tool error）✓</li>
+</ul>
+</div>
+<div class="card">
+<h4>其他一致性观察</h4>
+<ul>
+  <li><b>循环导入建议</b>（1113 b5："avoid circular import by restarting Python interpreter"）：语料确有 18 条 circular import 错误（agent 自建文件遮蔽 openpyxl），但"重启解释器"是对瞬时环境的可疑建议——<span class="tag warn">部分支撑</span></li>
+  <li><b>L2 候选证据幻觉被拦截</b>：20261113 b1/b6 候选区块引用了语料中不存在的证据 ID，宿主校验拒绝 → 同一模型在 L2 输出中的幻觉率高于 L1（2/16 候选 vs 0/211 lesson）</li>
+  <li><b>lesson 稳定性三态</b>：1111 冻结（9 轮仅 2 个版本，b4 后逐字不变）· 1113 剧烈churn（中期每轮换血 4-5 条，b9 收敛回 5 条）· 27b 两轮后冻结（b3/b4 起 carried=6, new=0）</li>
+</ul>
+</div>
+</div>
+
+<div class="verdict green"><b>结论：</b>lesson 语料在"证据可追溯"维度上是干净的（0 伪造 ID、1.4% 幻觉/错误归因），显著优于常见 RSI 系统的无审计状态。真正的风险不是幻觉，而是 <b>① 无自愈的固化</b>（错误 lesson 跨轮重复）与 <b>② 冻结/churn 两极</b>（9B 一侧冻结到失去适应性，1113 一侧churn 到失去连续性）。建议：错误 lesson 的跨轮重复注入应触发复核；churn 侧可在 synthesis 输入中显式携带上一轮 lesson 的证据引用以维持连续性。</div>
+
+<h2 id="downstream"><span class="no">5</span>专题四：下游 Agent 受 Lesson 的影响</h2>
+
+<h3>5.1 主效应：配对差（同任务 ID 双流对比）</h3>
+<table>
+<tr><th>运行 / 模型</th><th>control reg（累计均值）</th><th>RSI reg</th><th>Δreg</th><th>win/loss/tie（reg）</th><th>Δmod</th><th>判读</th></tr>
+<tr><td>20261111 · 9b</td><td class="n">0.3453</td><td class="n">0.3253</td><td class="n" style="color:var(--red)">−0.0200</td><td class="n">26 / 24 / 50</td><td class="n">+0.0048</td><td><span class="tag mute">噪声级</span> 符号检验 p≈0.89，不显著</td></tr>
+<tr><td>20261113 · 9b</td><td class="n">0.2833</td><td class="n">0.3634</td><td class="n" style="color:var(--green)">+0.0801</td><td class="n">27 / 22 / 51</td><td class="n">−0.0097</td><td><span class="tag info">方向为正但不显著</span> 符号检验 p≈0.45；且 1113 的批次均值天然更高（同 run 双流任务同序，对照批间仍波动大）</td></tr>
+<tr><td>102351 / 184526 / 1121616 · 27b</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0 / 0 / 100%</td><td class="n">0.0</td><td><span class="tag bad">无分析意义</span> 协议明确：基线接近 0 的 cell 不做效应解读</td></tr>
+</table>
+<p class="legend">配对计数按逐题 regression_accuracy 比较；9B 运行每批 10 题 × 10 批。1111 运行 b1 的 RSI 流 0 分（0.0 vs control 0.397）值得注意——进化从 0 开始时注入质量无保障，首个 lesson 包（纯轨迹摘录、无工具错误证据）甚至可能干扰。</p>
+
+<h3>5.2 机制层：lesson 留下了多少可检出痕迹</h3>
+<div class="two">
+<div class="card">
+<h4>注入覆盖率与成本</h4>
+<ul>
+  <li><b>覆盖率 100%</b>：第 2 批起 RSI 流全部轨迹的 system prompt 含 lesson 区块（逐批抽查验证；control 流 0 条）。184526 全程 L2 失败仍成功注入 L1 pack（L1/L2 通道解耦有效）。</li>
+  <li><b>输入 token 开销</b>：1111 RSI 流比 control 高 <b>+11.9%</b>（65.0M→72.8M）；1113 仅 <b>+0.5%</b>（lesson 短且稳定）。这是"注入面积"的直接度量。</li>
+  <li><b>rounds 反而更少</b>：−3.9% / −7.4%（4796→4611 / 4824→4466）。若 1113 的 +0.08 Δreg 为真，效率也同步改善（每题平均少走 ~7% 步数）；若为噪声，则 rounds 差异同样应在噪声范围内。</li>
+</ul>
+</div>
+<div class="card">
+<h4>行为痕迹（keyword adherence，RSI vs control）</h4>
+<p><code>sheetnames</code> 出现次数（每批 10 题合计，摘录）：</p>
+<table>
+<tr><th>批次</th><th>1113 RSI/control</th><th>倍数</th></tr>
+<tr><td>b2</td><td class="n">566 / 232</td><td class="n">2.4×</td></tr>
+<tr><td>b5</td><td class="n">592 / 216</td><td class="n">2.7×</td></tr>
+<tr><td>b8</td><td class="n">490 / 144</td><td class="n">3.4×</td></tr>
+<tr><td>b9</td><td class="n">1160 / 220</td><td class="n">5.3×</td></tr>
+</table>
+<p class="legend">1111 运行前期同样偏高（416/196、572/156），后期收敛。<code>iter_rows</code> 无一致差异；27B 两运行 RSI/control 关键词接近（45-73 vs 30-63），且格式错误未减少（如 1121616 b4：RSI 46 vs control 28）。</p>
+</div>
+</div>
+
+<h3>5.3 行为痕迹 → 错误迁移 → 分数：链条断在哪里</h3>
+<div class="card">
+<p><b>① 注入 ✓</b> → <b>② 词面遵循 ✓</b>（sheetnames 类 lesson 有 2.4–5.3× 可检出痕迹）→ <b>③ 错误结构迁移 ✗</b>（格式错误率 RSI ≈ control：9b 两运行逐批 r5-15/c4-10 与 r3-11/c3-10 无系统性下降；27b RSI 略高）→ <b>④ 分数迁移 ✗</b>（Δreg 不显著）。</p>
+<p>链条断点的解释：</p>
+<ul>
+  <li><b>lesson 靶向错误</b>：后四个运行的实际错误事件 1030 条中 call_format 占 59%（9B cell 内占 13%，27B cell 内占 88%），而 lesson 动作面（行为提示）对"能否产出合法工具调用"几乎没有杠杆——这是 harness 执行面问题（§3.2）。</li>
+  <li><b>lesson 只覆盖 4 类签名</b>：每轮入选 4 个错误签名，而批次内实际有 5–10 个任务在犯同类错、错误签名 10+ 种，注入的针对性远低于错误密度。</li>
+  <li><b>遵循 ≠ 采纳</b>：sheetnames 词频上升可能只是措辞回声（lesson 文本本身进 prompt，模型复述），不一定改变了失败路径——需要 §5.2 所述的 LLM judge 抽样才能区分。</li>
+  <li><b>27B cell 无效化</b>：400 个 trial 中 397 个异常退出，lesson 无从发力。</li>
+</ul>
+</div>
+<div class="verdict"><b>结论：</b>lesson 对下游行为有<b>可测量但微弱</b>的影响：注入与词面遵循稳定成立，错误结构与分数均未迁移。9B 的 +0.08 Δreg（1113）与 −0.02（1111）相反符号，且 1111 的 lesson 恰恰是<em>没有工具错误证据</em>支撑的版本——初步迹象支持"证据锚定的 lesson 才可能有效"，但 1 个运行不足以分辨信号与噪声，需要重复实验或扩大 dev 面积。</div>
+
+<h2 id="risks"><span class="no">6</span>风险清单与建议</h2>
+<table>
+<tr><th>#</th><th>发现</th><th>证据</th><th>建议（均属 protocol 变更，需显式决策）</th></tr>
+<tr><td>1</td><td>synthesis 输出需求随轮次单调增长</td><td>450→1200 触顶崩溃（§3.1）</td><td>4096 上限已验证；若 max_lessons 增大需重新核算输出预算；可考虑让 synthesis 输出省略已保留 lesson 的全文</td></tr>
+<tr><td>2</td><td>27B 教练/被试共用同一格式失败根因</td><td>13/19 教练 trial 与 134/400 被试 trial 均 RepeatedFormatError（§3.2）</td><td>在 27B cell 上：要么先做 harness 格式容错干预（独立于 RSI 的对照），要么明确记录"L2 对 27B 不可估计"</td></tr>
+<tr><td>3</td><td>错误 lesson 跨轮固化，无自愈</td><td>3 条确认幻觉各重复注入 2 轮（§4.2）</td><td>重复出现的 lesson 触发证据复核或标注 provenance 等级；synthesis 输入附上一轮 lesson 证据原文</td></tr>
+<tr><td>4</td><td>入选预算 4 签名/轮过窄</td><td>105 事件 → 4 入选（§2.3）</td><td>把 error_budget 与去重签名粒度（按 diagnostic 归一化）列入协议参数做剂量实验</td></tr>
+<tr><td>5</td><td>20261111 与后续运行不可比</td><td>召回 0% vs 100%（§2.2）+ lesson 证据质量差异（§4）</td><td>跨 run 汇总时把 1111 标记为"pre-tool_errors"层；效应比较只用 1113 起的运行</td></tr>
+<tr><td>6</td><td>resume 的 provenance 校验曾阻断恢复</td><td>184526 恢复尝试 #1、#2 被拒（§3.1）</td><td>2026-11-18 修正已落地（paths/hashes = provenance only）；在 README 记录该事件避免重复排障</td></tr>
+<tr><td>7</td><td>墙钟与步数对 27B 全部不足</td><td>AgentTimeout 261/400 trial、平均 rounds 12.3/27.5（§3.2）</td><td>27B cell 的 wall_time=1800s 前先做无 RSI 的预算校准试验，否则 RSI 效应被"根本跑不完"淹没</td></tr>
+</table>
+
+<h2 id="appendix"><span class="no">7</span>附录：数据来源与方法</h2>
+<div class="card">
+<ul>
+  <li><b>运行目录</b>：<code>results/rsi-online-l1-l2-full-{20261111-124710, 20261113-092143, 20261115-102351, 20261115-184526, 20261116-225407}</code>（每运行含 <code>run_protocol.json</code>、<code>batches/NNNN/{rsi,control,evolution}</code>）。</li>
+  <li><b>主数据文件</b>：evolution/<code>corpus.json</code>（signals/tool_errors/selected）、<code>observations.json</code>（calls/transport/reused_calls）、<code>lessons.json</code>、<code>l2_decision.json</code>、<code>state.json</code>、<code>coach_run/summary.json</code>、coach trial 的 <code>agent/*.trajectory.json</code> 与 <code>coach_launcher.log</code>；流级 <code>summary.json</code>（逐题 rewards/exception）。</li>
+  <li><b>独立扫描基线</b>：直接解析双流原生轨迹（非 repo 采集器），规则为 nonzero returncode / Traceback / 超时取消 / 格式 nudge 四类；这是召回率的下界参照，不替代 repo 采集器的语义。</li>
+  <li><b>lesson 审计</b>：跨轮全局证据映射 → 引用有效性 → 词汇落地度（实义词 Jaccard 式重叠 + 引号短语命中）→ 低落地案例人工调取证据原文裁决。判定"幻觉/错误归因"只采纳人工裁决层。</li>
+  <li><b>已知局限</b>：① 遵循痕迹用词频代理，未跑 LLM judge，无法区分"行为改变"与"措辞回声"；② 配对差未做 bootstrap CI / McNemar（协议列为主效应方法，本次为描述性汇总）；③ 27B cell 的"全 0 分"使机制指标解释力有限；④ 分析脚本位于 <code>/tmp/rsi-analysis/</code>（recall_scan / paired_analysis / lesson_audit2 / adherence / fmt_migration / aggregate），未入库，方法已在 §2–§5 内联描述。</li>
+  <li><b>协议背景</b>：<code>docs/architecture/rsi_self_improvement.md</code>（observer reliability、resume、provenance correction 三节）；本报告延续 record-only、无 run-lock 约定。</li>
+</ul>
+</div>
+
+<div class="foot">
+  生成于 2026-11-19 · 分析窗口 2026-11-11 – 2026-11-16 · 数据快照为 results/ 下只读产物 · 本报告不修改任何运行数据或配置。
+</div>
+</div>
+</body>
+</html>

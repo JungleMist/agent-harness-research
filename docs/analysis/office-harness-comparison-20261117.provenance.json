@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-17",
+  "runs": {
+    "cbc": "/home/sujunhang/workbuddy-bench/results/office-rsi-full-qwen35-9b/2026-11-16__08-36-50",
+    "mini": "/home/sujunhang/workbuddy-bench/results/office-rsi-full-mini-swe-qwen35-9b/2026-11-16__19-00-17"
+  },
+  "paired_tasks": 50,
+  "matching_task_checksums": 50,
+  "paired_scored_tasks": 22,
+  "bootstrap": {
+    "samples": 12000,
+    "seed": 42,
+    "ci": [
+      -0.19414999999999996,
+      0.09255454545454546
+    ]
+  },
+  "derived_input_sha256": {
+    "evidence.json": "98661a6e73eb029c08367a650bd736a6e25dac7f35348e73a623f7c546c5ec56",
+    "api.json": "2f914d9bc9dcc20a05fb70dc2b82572d366156c34de4b5c3949bda125c98fd14",
+    "cases.json": "8dd66df94583b7cf1ac46a5d81df749214020266e74b63b728840510a6925be5"
+  },
+  "method": "Scores from result.json; API usage CBC global proxy JSONL and mini per-trial requests.jsonl; trajectory strict JSON diagnostics are not actual parser failure counts. Missing scores preserved as null in CSV. Current task TOML used as supplemental budget evidence."
+}

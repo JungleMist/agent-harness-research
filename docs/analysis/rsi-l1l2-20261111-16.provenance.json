@@ -1,0 +1,68 @@
+{
+  "date": "2026-11-19",
+  "window": "2026-11-11 – 2026-11-16",
+  "report": "rsi-l1l2-20261111-16.html",
+  "runs": {
+    "rsi-online-l1-l2-full-20261111-124710": {
+      "model": "openai/qwen3.5-9b", "status": "completed", "batches": 10, "evolutions": 9,
+      "protocol_note": "pre-tool_errors corpus; observer output_tokens=1200; coach wall_seconds=180"
+    },
+    "rsi-online-l1-l2-full-20261113-092143": {
+      "model": "openai/qwen3.5-9b", "status": "completed", "batches": 10, "evolutions": 9,
+      "protocol_note": "first run with corpus tool_errors channel"
+    },
+    "rsi-online-l1-l2-full-20261115-102351": {
+      "model": "openai/qwen3.8-27b", "status": "failed", "batches": 1, "evolutions": 1,
+      "protocol_note": "coach wall_seconds=180; run aborted by coach RuntimeError"
+    },
+    "rsi-online-l1-l2-full-20261115-184526": {
+      "model": "openai/qwen3.8-27b", "status": "completed", "batches": 10, "evolutions": 9,
+      "protocol_note": "originally failed at b9 (observer synthesis hit 1200-token cap); resumed 2026-11-18 after two provenance-blocked attempts with observation_output_tokens=1200 + synthesis_output_tokens=4096 + output_retries=2; coach wall_seconds=600, thinking=true"
+    },
+    "rsi-online-l1-l2-full-20261116-225407": {
+      "model": "openai/qwen3.8-27b", "status": "completed", "batches": 10, "evolutions": 9,
+      "protocol_note": "new observer budgets from the start; coach wall_seconds=600, thinking=true"
+    }
+  },
+  "method": {
+    "error_recall": "Independent scan of native chat trajectories in both streams (nonzero <returncode>, Traceback, timeout cancellation, format nudges) as ground-truth lower bound; compared per batch with corpus.json tool_errors (collector emits one event per failing tool message, may double-count). Scripts in /tmp/rsi-analysis/recall_scan.py (not committed).",
+    "lesson_audit": "Three layers: evidence-id validity against cross-round corpus mapping; lexical grounding (content-word overlap + quoted-span hits) of lesson text vs cited evidence; manual adjudication of all low-grounding cases against evidence originals. Hallucination claims are accepted only at the manual layer. Script: /tmp/rsi-analysis/lesson_audit2.py (not committed).",
+    "coach_infra": "l2_decision.json status distribution, coach_launcher.log exceptions, coach trial native trajectories ('No tool calls found' nudges), coach_run/summary.json tokens.",
+    "observer_infra": "observations.json calls (stage/attempt/finish_reason/status/usage), transport request_events, reused_calls; synthesis token series per evolution.",
+    "downstream": "Per-task paired comparison of rsi vs control streams from stream summary.json (regression_accuracy / modification_accuracy); sign-test counts reported descriptively without bootstrap CI/McNemar; keyword adherence (sheetnames/iter_rows counts) and format-error migration scanned from native trajectories of both streams."
+  },
+  "headline_numbers": {
+    "lessons_total": 211,
+    "lessons_with_invalid_evidence_ids": 0,
+    "confirmed_hallucinated_or_misattributed_lessons": 3,
+    "coach_trials_9b": {"total": 18, "produced_candidate": 18, "repeated_format_error": 0, "candidates_rejected_unknown_evidence": 2},
+    "coach_trials_27b": {"total": 19, "produced_candidate": 2, "repeated_format_error": 13, "wall_time_timeout": 1, "limits_no_candidate": 3},
+    "observer_requests_total": 334,
+    "observer_transport_failures": 0,
+    "observer_schema_retries": 0,
+    "synthesis_cap_overflow_events": 1,
+    "error_collection_recall": {
+      "rsi-online-l1-l2-full-20261111-124710": {"tasks": "0/67", "events": "0/207", "reason": "tool_errors feature not yet implemented"},
+      "rsi-online-l1-l2-full-20261113-092143": {"tasks": "71/69", "events": "413/390"},
+      "rsi-online-l1-l2-full-20261115-102351": {"tasks": "10/10", "events": "40/35"},
+      "rsi-online-l1-l2-full-20261115-184526": {"tasks": "79/79", "events": "285/284"},
+      "rsi-online-l1-l2-full-20261116-225407": {"tasks": "84/84", "events": "322/321"}
+    },
+    "selected_tool_errors_budget_per_round": 4,
+    "paired_delta_regression": {
+      "rsi-online-l1-l2-full-20261111-124710": {"control": 0.3453, "rsi": 0.3253, "delta": -0.02, "win_loss_tie": [26, 24, 50]},
+      "rsi-online-l1-l2-full-20261113-092143": {"control": 0.2833, "rsi": 0.3634, "delta": 0.0801, "win_loss_tie": [27, 22, 51]},
+      "rsi-online-l1-l2-full-20261115-184526": {"control": 0.0, "rsi": 0.0, "delta": 0.0, "note": "baseline all-zero (AgentTimeoutError/RepeatedFormatError), cell not interpretable"},
+      "rsi-online-l1-l2-full-20261116-225407": {"control": 0.0, "rsi": 0.0, "delta": 0.0, "note": "baseline all-zero, cell not interpretable"}
+    },
+    "rsi_stream_input_token_overhead": {"rsi-online-l1-l2-full-20261111-124710": "+11.9%", "rsi-online-l1-l2-full-20261113-092143": "+0.5%"},
+    "subject_exceptions_27b": {"repeated_format_error": 134, "agent_timeout_error": 261, "trials": 400}
+  },
+  "limitations": [
+    "Adherence traces use keyword proxies; no LLM judge was run to separate behavior change from prompt echo.",
+    "Paired deltas are descriptive; protocol-registered bootstrap CI / McNemar were not run here.",
+    "20261115-184526 batches 1-9 were executed under the original protocol and completed by a resume with new observer budgets; its effective config differs from a homogeneous run (recorded in run_protocol.json resumptions).",
+    "The 20261111 run is not comparable with later runs (no tool_errors channel; zero collection recall).",
+    "Analysis scripts were run from /tmp/rsi-analysis/ and are not committed; methods are described inline in the HTML."
+  ]
+}
