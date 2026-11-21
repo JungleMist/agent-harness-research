@@ -1,0 +1,11 @@
+{
+  "category": "Financial_Model",
+  "record": {
+    "id": "02_04",
+    "instruction": "Complete the financial model based on the provided assumptions. Ensure the existing structure, layout, and formatting of the model are preserved throughout the process.\nIn the Realization & EBIT Per KG sheet, calculate EBIT per KG for Astral, then calculate Realization (USD/KG) for Prince. In the Rough Valuation sheet, calculate Plastic Pipe Market Size for 2023–2025 using the stated CAGR, then calculate Forecasted M-Cap. In the Valuation Snapshot sheet, calculate Target Market Cap. In the Ratios sheet, calculate P/B Ratio for all periods.",
+    "spreadsheet_path": "spreadsheet/02_Project PP/02_04_PP_input.xlsx",
+    "golden_response_path": "spreadsheet/02_Project PP/02_PP_golden.xlsx",
+    "answer_position": "'IS,BS,CF'!B3:K121,'Revenue & COGS Schedule'!B1:O23,'BS schedules'!A1:J164,'Ratios'!B1:K31,'Peer Comparison'!B1:K11,'Valuation snapshot'!B1:C7,'SOTP Astral'!B1:N13,'Realization & EBIT Per KG'!B1:L23,'Rough Valuation'!B1:I18"
+  },
+  "input_name": "02_04_PP_input.xlsx"
+}

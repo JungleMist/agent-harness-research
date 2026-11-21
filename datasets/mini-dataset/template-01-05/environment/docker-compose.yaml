@@ -1,0 +1,18 @@
+{
+  "services": {
+    "main": {
+      "pull_policy": "never",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./input.xlsx",
+          "target": "/mnt/spreadsheet_data/01_05_input.xlsx",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    }
+  }
+}

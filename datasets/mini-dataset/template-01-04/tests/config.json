@@ -1,0 +1,11 @@
+{
+  "category": "Template",
+  "record": {
+    "id": "01_04",
+    "instruction": "Complete the OID bond amortization and deferred tax analysis for TechVenture Inc.'s 7-year zero-coupon bond.",
+    "spreadsheet_path": "spreadsheet/01_bond_accounting/01_04_input.xlsx",
+    "golden_response_path": "spreadsheet/01_bond_accounting/01_04_golden.xlsx",
+    "answer_position": "'OID_Bond'!B2:N37"
+  },
+  "input_name": "01_04_input.xlsx"
+}
