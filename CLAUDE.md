@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status and scope
 
-Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench-2 trials, RSI self-improvement experiments and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified (newest dated sections win). Read `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code; AGENTS.md mirrors this file with a fuller layout section.
+Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench-2 trials, RSI self-improvement experiments and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified (newest dated sections win). Read `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code; AGENTS.md mirrors this file with a fuller layout section; `docs/project_description.md` describes the factorial research goals.
 
 Research principle (AGENTS.md): every optimization (context management, documentation injection, RSI lesson reuse, future ones) is a separately selectable intervention. A cell is model × base harness; the measured quantity is the paired within-cell Δ = metric(treatment) − metric(control) on the same task IDs and protocol, compared across cells. Design the control first; for dosed methods (iterations, budget) fix dose levels and control before running.
 
@@ -26,7 +26,10 @@ uv run --locked pytest tests/integration/test_mini_swe.py::test_step_limit_is_no
 uv run --locked python scripts/run_agent.py --smoke         # offline single task (local workdir)
 uv run --locked python scripts/run_benchmark.py --smoke     # one Harbor Docker smoke trial
 uv run --locked python scripts/run_benchmark.py --dataset datasets/mini-dataset --workers N   # local Harbor dataset batch
+uv run --locked python scripts/run_harbor_task.py --task DIR    # single Harbor task (no --dataset/--workers/--dry-run)
+scripts/run_spreadsheetbench_full.sh --dataset datasets/spreadsheetbench-v2 --workers 8 --output results/RUN [--dry-run]   # shell batch runner, SpreadsheetBench-specific summary
 uv run --locked python scripts/run_rsi_experiment.py --dataset DIR --output results/RUN --experiment-config configs/experiments/rsi_v2.yaml [--resume]
+scripts/run_rsi_best_of_n.sh                                # L2 coach best-of-1 vs best-of-3 pair on mini-dataset
 ```
 
 There's no linter or formatter configured. If `uv.lock` is missing, `--locked` commands fail; report it rather than silently regenerating (the current lock was regenerated 2026-10-31 and is the reference baseline).
@@ -70,7 +73,7 @@ trajectory JSON, named rewards, exceptions and source paths in `results/RUN/traj
 Read the newest README configuration section. `common/config.py` and `prompts/` are implemented.
 Use `--agent-config`, `--model-config`, `--prompt-config` across all project run CLIs.
 Defaults: local/smoke agent `mini_swe.yaml`; Harbor task/batch agent `mini_swe_harbor.yaml`;
-model `models/local_qwen38-27b.yaml`; prompt `prompts/mini_swe.yaml`. Budget CLI overrides are explicit.
+model `models/local_qwen38-27b.yaml`; prompt `prompts/mini_swe.yaml` (all under `configs/`). Budget CLI overrides are explicit.
 Combined runtime snapshots are supported for backward compatibility. Do not add config locks.
 Before starting a user task, check alignment with current repository conventions and explain
 material differences before editing; explicit user instructions authorize intentional direction changes.
@@ -208,18 +211,27 @@ explicit per-call caps (summary requests) win; undeclared fields send no cap. Ou
 differ from pre-2026-11-04 runs. `model.thinking` (bool/null) is applied by `common/llm.py:resolve_thinking_config`.
 
 
-## RSI self-improvement (2026-11-16)
+## RSI self-improvement (2026-11-16; module split 2026-11-24)
 
-Proposal: docs/architecture/rsi_self_improvement.md. Orchestration in `benchmarks/rsi_online.py`;
-lesson packs/L2 coach/observer/tool-error taxonomy in `optimizations/self_improvement.py` and
-`optimizations/rsi_{schema,observer,l2,tool_errors}.py`. Protocols: `configs/experiments/rsi_v{1,2}.yaml`
-(train/dev/test split by task category, `strategy: l1|l1_l2`, `mechanism: offline|online`).
-Learned state is scoped to its experiment; each cell starts from its declared initial state.
-Observer format/schema failures use bounded retries, keep raw attempts, and on exhaustion retain the
-previous strategy with an explicit `failed_retained_previous` record — never interrupt online evaluation
-or report it as a successful update. `--resume` (online only) reuses completed streams and validated
-observer calls; append effective resume config instead of mixing budget changes into the original
-protocol. Partial streams without complete summaries need separate task-level recovery, never implicit reruns.
+Proposal: docs/architecture/rsi_self_improvement.md (see its module-boundary section). The strategy axis is
+the standalone `src/rsi/` package, a sibling of `agent_research` that must never import it, minisweagent,
+Harbor or LiteLLM (tests/unit/test_rsi_methods.py checks). Input is `rsi.TrajectoryRecord` (one ATIF file plus
+task metadata); `L1(llm, settings, connect).learn(...)` and `L2(llm, settings, runner, connect).evolve(...)` are
+atomic methods that validate LLM settings (and probe vLLM budgets) at construction; transport (`ClientFactory`)
+and coach execution (`CoachRunner`) are injected. Output is structured `rsi.AgentState`; RSI never edits agents.
+`rsi/schema.py` must stay stdlib-only and import-free: the coach sandbox runs it as `rsi_schema.py`.
+The iteration axis and evolution action live in `agent_research/optimizations/self_improvement/`
+(records adapter, ChatTransport client, Harbor coach runner, `apply_state`, protocol, offline/online schedule).
+Protocols: `configs/experiments/rsi_v{1,2,3}.yaml` (`strategy: l1|l1_l2`, `mechanism: offline|online`); both
+strategies write `state.json`, applied via `run_harbor_task.py --rsi-state`. `--smoke` runs the real methods
+with scripted clients/coach. Learned state is scoped to its experiment; each cell starts from its declared
+initial state. Observer format/schema failures use bounded retries, keep raw attempts, and on exhaustion retain
+the previous state with an explicit `failed_retained_previous` record — never interrupt online evaluation or
+report it as a successful update. `--resume` (online only) reuses completed streams and validated calls;
+append effective resume config instead of mixing budget changes into the original protocol. Partial streams
+without complete summaries need separate task-level recovery, never implicit reruns. Pre-2026-11-24 RSI
+output layouts are read-only. `benchmarks/harbor_agent.py` writes ATIF enriched with native observation
+metadata (`common/atif.py`), including partial ATIF for failed runs; RSI relies on it.
 
 
 ## Observation truncation (2026-11-16)

@@ -46,6 +46,7 @@ agent-harness-research/
 ├── docs/
 │   └── baselines/spreadsheetbench_swe.md   # 已实现：SWE baseline 用法、来源与验证边界
 ├── src/
+│   ├── rsi/                          # 已实现：独立 RSI 策略包（L1/L2、ATIF 输入、结构化 AgentState；不依赖 agent_research）
 │   └── agent_research/
 │       ├── __init__.py
 │       ├── agents/
@@ -61,6 +62,7 @@ agent-harness-research/
 │       │   ├── __init__.py
 │       │   ├── base.py                       # 空占位
 │       │   ├── context_management.py         # 已实现：fork 移植的有状态摘要压缩 + upstream 最近 N 次观测
+│       │   ├── self_improvement/             # 已实现：RSI 迭代轴（离线/在线调度）、Harbor 教练、AgentState 注入
 │       │   ├── tool_feedback.py              # 空占位
 │       │   ├── error_recovery.py             # 空占位
 │       │   └── trajectory_selection.py       # 空占位
@@ -966,7 +968,7 @@ configs/environments/harbor_docker_openpyxl_docs.yaml；原默认配置保持关
 ```
 
 每轮使用上一轮 train 轨迹生成完整 lesson pack。固定 dev 逐轮和 R0 配对，固定 test 只比较 R0
-和配置指定的轮次。各轮观察记录和 lesson pack 保存在对应的 `l1_round_N/` 目录。
+和配置指定的轮次。各轮观察记录和生效状态保存在对应的 `evolution_round_N/` 目录（2026-11-24 起的布局，见文末）。
 
 RSI 配置将迭代机制和进化策略分成两个字段。设置 `mechanism: online` 可运行双流在线实验。
 可选 `strategy: l1` 或 `strategy: l1_l2`。`online.batch_size` 控制每批题数，`online.shuffle` 控制是否按类别
@@ -1025,3 +1027,21 @@ Harbor 用量。旧结果里的上下文和用量字段仍可读取。
 新 coach 快照显式传递 `chat_template_kwargs.enable_thinking`。历史单任务 launcher
 曾省略 thinking 字段，实际请求采用端点默认值。选择规则与续跑记录见
 [RSI 设计文档](docs/architecture/rsi_self_improvement.md)。
+
+## 2026-11-24：RSI 策略轴拆为独立 `rsi` 包
+
+L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_research`、mini-SWE-agent、Harbor 或 LiteLLM。
+离线/在线调度和把状态注入 agent 的进化动作留在 `agent_research/optimizations/self_improvement/`。
+实验协议文件（`configs/experiments/rsi_v*.yaml`）和 CLI 参数不变，方法、提示词、预算和恢复语义不变。
+
+- 统一输入：`rsi.TrajectoryRecord`，即一个 ATIF 文件加任务元数据。`records.py` 负责从 Harbor 批次输出构造。
+- LLM 在 `L1`/`L2` 初始化时配置和校验，包括 vLLM 推理预算的端点探测，且在派发任何 subject 任务之前完成。
+  传输由 `agent_research` 注入（`ChatTransport`）。L2 教练的执行方式通过 `CoachRunner` 协议注入（Harbor Docker 沙箱）。
+- 输出是结构化的 `rsi.AgentState`（lesson + 提示词区块 + 证据类别，schema_version 2）。L1-only 和 L1+L2
+  都写 `state.json`，由 `run_harbor_task.py --rsi-state` 注入；`--lesson-pack` 已移除。
+- `--smoke` 现在用脚本化客户端和教练走真实的 L1/L2 代码路径，不再绕过它们。
+- `harbor_agent.py` 写出的 ATIF 补回了执行元数据（returncode、raw_output、exception_info、调用 ID 等）。
+  失败的运行也会写部分 ATIF。在 `results/` 现有 2,991 条轨迹上，基于 ATIF 的工具错误检测与旧的原生检测完全一致。
+- 新的进化目录布局见设计文档。2026-11-24 之前的 RSI 输出只能只读分析，不能 `--resume`。
+
+详见 [RSI 设计文档 · 模块边界](docs/architecture/rsi_self_improvement.md)。

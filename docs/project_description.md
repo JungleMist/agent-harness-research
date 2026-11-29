@@ -203,6 +203,8 @@ parity 测试在实施中**揭示并修正了三处语义差异**（设计文档
 
 ## 第二部分：RSI 研究迭代/策略
 
+> 2026-11-24 注：本部分记录的是拆分前的文件布局（`optimizations/self_improvement.py`、`rsi_*.py`、`benchmarks/rsi_online.py`、`--lesson-pack`）。当前布局见 `docs/architecture/rsi_self_improvement.md` 的“模块边界”一节：策略轴在独立包 `src/rsi/`，迭代轴在 `agent_research/optimizations/self_improvement/`，状态统一经 `--rsi-state` 注入。
+
 RSI（Recursive Self-Improvement，递归自我改进）是最新加入的研究方向。提案文档 `docs/architecture/rsi_self_improvement.md`（2026-11-05，同日修订）；**L1 已实现并接入离线与在线编排，L2 仍为提案**。全部 RSI 代码目前尚未提交（附录 B）。
 
 ### 2.1 研究定位与四条设计公理

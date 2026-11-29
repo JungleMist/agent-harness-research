@@ -389,3 +389,50 @@ logs once when measuring total cost. Online resume reuses completed candidates a
 responses, and charges pending structured calls against the attempt limit. The L2 coach
 records format reminders in its run directory, including on interrupted attempts. Existing
 profiles without these optional settings continue to use their original sampling and budgets.
+
+## 模块边界：独立的 `rsi` 策略包（2026-11-24）
+
+RSI 按两条轴拆分。策略轴（L1/L2 方法）在 `src/rsi/`，与 `agent_research` 并列。该包只依赖标准库，
+端点探测额外使用 httpx；不导入 `agent_research`、`minisweagent`、Harbor 或 LiteLLM。迭代轴（离线/在线调度）
+和进化动作留在 `agent_research/optimizations/self_improvement/`，作为 agent_research 的一个 optimization。
+本节取代 §8 落地映射和前文对旧文件名（`self_improvement.py`、`rsi_*.py`、`benchmarks/rsi_online.py`、
+`corpus.json`、`l1_round_N/`、`--lesson-pack`）的描述；方法、提示词、预算和恢复语义不变。
+
+| `rsi` 模块 | 职责 |
+|---|---|
+| `inputs.TrajectoryRecord` | 唯一数据入口：每次尝试一个 ATIF 文件，加任务元数据（id、task、category、outcome、reward、model_failure、metadata）。outcome 由调用方判定。 |
+| `atif` / `evidence` | 从 ATIF 读取摘录和工具错误，构建确定性证据语料（`Evidence`）。 |
+| `llm` | `LLMConfig`（模型、端点、密钥、采样、token 上限）和 `ChatClient` / `ClientFactory` 协议、推理预算。 |
+| `l1.L1` | `L1(llm, settings, connect).learn(records, workdir, prior=, resume=, metadata=) -> L1Result`。 |
+| `l2.L2` | `L2(llm, settings, runner, connect).evolve(l1_result, workdir, parent=, metadata=) -> L2Result`；教练执行通过 `CoachRunner` 协议注入。 |
+| `types` | 结构化输出：`Lesson`、`LessonPack`、`GuidanceBlock`、`AgentState`（schema_version 2）。`AgentState.guidance(category)` 返回某类任务适用的 lesson（带 `L1-NN` ID）和区块。 |
+| `schema` | lesson/区块/候选校验。保持单文件、仅标准库：教练沙箱以 `python -I rsi_schema.py` 运行同一文件。 |
+
+初始化即校验：`L1`/`L2` 构造时校验全部 observer/coach 设置，按 `max_input_tokens` 收紧上下文预算；
+需要 vLLM `thinking_token_budget` 时探测端点 OpenAPI（`probe=False` 跳过，smoke 使用）。这些检查都在派发任何 subject
+任务之前完成。传输由调用方注入：`agent_research` 用 `ChatTransport` 实现 `ChatClient`，重试策略和凭据处理不变；
+smoke 用脚本化客户端和教练，同样走真实的 L1/L2 代码路径。RSI 只产出结构化数据，不改动 agent。
+
+`agent_research/optimizations/self_improvement/`：
+
+- `records.py`：把 Harbor 批次输出（`summarize_trajectories`）转成 `TrajectoryRecord`，判定 outcome
+  （模型失败计分、基础设施错误），校验 observer 与 subject 的模型和 harness 身份。
+- `transport.py`：`llm_config`、`client_factory`、smoke 用 `ScriptedClient`。
+- `coach.py`：`HarborCoachRunner`（单任务 Harbor Docker 沙箱，无网络，证据只读绑定，密钥只经环境变量传入）和
+  `ScriptedCoachRunner`。
+- `apply.py`：进化动作。`apply_state` 把 `AgentState` 按任务类别渲染进 system template（字面文本，不经 Jinja 求值）；
+  由 `run_harbor_task.py --rsi-state` 调用。L1-only 与 L1+L2 都产出 `state.json`，原 `--lesson-pack` 已移除。
+- `protocol.py`（实验 YAML、split、配对 Δ）和 `schedule.py`（`Evolution`、`run_offline`、`run_online`、`resume_record`）。
+
+ATIF 补全：Harbor 的 `convert_mini_swe_agent_to_atif` 会丢弃 observation 的执行元数据。
+`common/atif.py:enrich_observations` 按转换器的路由规则重放对齐，把 returncode、raw_output、exception_info、
+timed_out、interrupt_type、role 写入 `ObservationResult.extra`，并补 `source_call_id`。转换器因没有前置 agent 步骤
+而丢弃的观察（例如首轮格式错误）保存在 `atif.extra.unattached_observations`。条数对不上时不做任何修改，只在
+`extra.observation_metadata` 记为 `unaligned`。`harbor_agent.py` 在正常结束和失败时都写出补全后的 ATIF
+（失败时写部分轨迹），超时任务的工具错误因此仍可用于学习。在 `results/` 中现有 2,991 条原生轨迹上，
+基于 ATIF 的检测与旧的原生聊天检测逐条一致（14,863 个事件）。
+
+新的进化目录布局：每轮 `evolution_round_N/`（离线）或 `batches/NNNN/evolution/`（在线），包含 `l1/`
+（evidence.json、observations.json、可选 l1_candidates/ 与 l1_decision.json、lessons.json）、`l2/`
+（coach_evidence.json、coach_plan.json、candidates/NNN/attempt_NNN/、judge.json、l2_decision.json、state.json）、
+`state.json` 和 `evolution_status.json`。2026-11-24 之前的 RSI 输出目录只能只读分析，不能再 `--resume`。
