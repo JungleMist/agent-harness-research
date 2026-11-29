@@ -71,9 +71,7 @@ def dataset_options(args):
 
 async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, steps=None,
                       wall=None, command_timeout=None, workers=1, dry_run=False, smoke=False,
-                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, lesson_pack=None, rsi_state=None):
-    if lesson_pack is not None and rsi_state is not None:
-        raise ValueError("Choose either lesson_pack or rsi_state")
+                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, rsi_state=None):
     dataset = dataset.expanduser().resolve()
     if not dataset.is_dir():
         raise ValueError(f"Dataset directory not found: {dataset}")
@@ -128,10 +126,6 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
         (output / "batch_config.json").write_text(json.dumps(config, indent=2) + "\n")
         (output / "tasks.nul").write_bytes(b"".join(str(path).encode() + b"\0" for path in tasks))
         profiles = ["--agent-config", str(snapshot), "--environment-config", str(environment_snapshot)]
-        if lesson_pack is not None:
-            lesson_snapshot = snapshot.parent / "lessons.json"
-            lesson_snapshot.write_bytes(lesson_pack.read_bytes())
-            profiles += ["--lesson-pack", str(lesson_snapshot)]
         if rsi_state is not None:
             state_snapshot = snapshot.parent / "rsi_state.json"
             state_snapshot.write_bytes(rsi_state.read_bytes())

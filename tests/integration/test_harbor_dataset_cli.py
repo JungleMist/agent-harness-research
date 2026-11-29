@@ -260,7 +260,8 @@ def test_single_task_help_has_no_dataset_options():
 
 @pytest.mark.parametrize("failure", ["RepeatedFormatError", "AgentTimeoutError"])
 def test_agent_failure_is_scored_and_available_to_l1(tmp_path, monkeypatch, failure):
-    from agent_research.optimizations.self_improvement import collect_evidence
+    from rsi import build_evidence
+    from agent_research.optimizations.self_improvement.records import records_from_run
 
     dataset = tmp_path / "dataset"
     task_directory(dataset, "format-failure")
@@ -301,10 +302,11 @@ def test_agent_failure_is_scored_and_available_to_l1(tmp_path, monkeypatch, fail
         task = next(item for item in result["tasks"] if item["task"] == "format-failure")
         assert task["verifier_rewards"]["reward"] == 1
         assert task["rewards"] == {"reward": 0, "modification_accuracy": 0.25}
-    _, signals, excerpts, _tool_errors = collect_evidence(output, dataset, {"format-failure", "graded"}, smoke=True)
-    failed = next(item for item in signals if item["task"] == "format-failure")
+    _, records = records_from_run(output, dataset, {"format-failure", "graded"}, smoke=True)
+    evidence = build_evidence(records, max_excerpts=8, max_excerpt_chars=900)
+    failed = next(item for item in evidence.signals if item["task"] == "format-failure")
     assert (failed["outcome"], failed["reward"], failed["reward_source"]) == ("failed", 0, "model_failure")
-    assert any(item["task"] == "format-failure" for item in excerpts)
+    assert any(item["task"] == "format-failure" for item in evidence.selected)
 
 
 def test_timeout_without_verifier_reward_is_still_an_error():

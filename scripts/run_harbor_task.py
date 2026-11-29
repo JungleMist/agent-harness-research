@@ -44,7 +44,7 @@ def sha256(path):
 async def run(task: Path, output: Path | None, model: str, steps: int | None, wall: int | None,
               command_timeout: int | None = None, smoke: bool = False, *,
               agent_config: Path | None = None, model_config: Path | None = None,
-              prompt_config: Path | None = None, environment_config: Path | None = None, lesson_pack: Path | None = None,
+              prompt_config: Path | None = None, environment_config: Path | None = None,
               rsi_state: Path | None = None, coach_output_retries: int | None = None):
     environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
@@ -55,15 +55,9 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
         config["agent"]["coach_output_retries"] = coach_output_retries
     lesson_metadata = {}
     if rsi_state is not None:
-        if lesson_pack is not None:
-            raise ValueError("Choose either --lesson-pack or --rsi-state")
-        from agent_research.optimizations.rsi_l2 import apply_state
+        from agent_research.optimizations.self_improvement.apply import apply_state
 
         lesson_metadata = apply_state(config, task, rsi_state, smoke=smoke)
-    if lesson_pack is not None:
-        from agent_research.optimizations.self_improvement import apply_lessons
-
-        lesson_metadata = apply_lessons(config, task, lesson_pack, smoke=smoke)
     manifest = adapter.manifest
     steps = config["agent"].get("step_limit", 30) if steps is None else steps
     wall = config["agent"].get("wall_time_limit_seconds", 1200) if wall is None else wall
@@ -148,13 +142,12 @@ def main():
     p.add_argument("--environment-config", type=Path,
                    help="Harbor environment YAML (JobConfig subset; default: configs/environments/harbor_docker.yaml)")
     p.add_argument("--coach-output-retries", type=int, help=argparse.SUPPRESS)
-    p.add_argument("--lesson-pack", type=Path, help="Validated L1 lesson pack")
-    p.add_argument("--rsi-state", type=Path, help="Validated RSI L2 state")
+    p.add_argument("--rsi-state", type=Path, help="Validated RSI agent state (rsi.AgentState JSON)")
     a = p.parse_args()
     try:
         result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
                                  agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config,
-                                 environment_config=a.environment_config, lesson_pack=a.lesson_pack, rsi_state=a.rsi_state,
+                                 environment_config=a.environment_config, rsi_state=a.rsi_state,
                                  coach_output_retries=a.coach_output_retries))
     except (OSError, ValueError) as error:
         p.error(str(error))

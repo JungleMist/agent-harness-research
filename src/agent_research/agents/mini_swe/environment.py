@@ -1,4 +1,5 @@
 """The only neutral → upstream translation for execution: environments and stop decisions."""
+import json
 from pathlib import Path
 
 from minisweagent.environments.local import LocalEnvironment
@@ -50,10 +51,9 @@ class CoachSubmissionEnvironment(ExecutorEnvironment):
 
     def __init__(self, executor, reminders, reminder_log=None):
         super().__init__(executor)
-        from agent_research.optimizations.self_improvement import read_json
         self.reminders = reminders
         self.reminder_log = Path(reminder_log) if reminder_log else None
-        self.repairs = read_json(self.reminder_log) if self.reminder_log and self.reminder_log.exists() else []
+        self.repairs = json.loads(self.reminder_log.read_text()) if self.reminder_log and self.reminder_log.exists() else []
 
     def _check_finished(self, output):
         try:
@@ -70,8 +70,9 @@ class CoachSubmissionEnvironment(ExecutorEnvironment):
             reason = result["output"][:480].strip()
             self.repairs.append(reason)
             if self.reminder_log:
-                from agent_research.optimizations.self_improvement import write_json
-                write_json(self.reminder_log, self.repairs)
+                pending = self.reminder_log.with_suffix(".tmp")
+                pending.write_text(json.dumps(self.repairs, ensure_ascii=False, indent=2) + "\n")
+                pending.replace(self.reminder_log)
             output.update(output=f"{reason}. Correct candidate.json and submit again "
                           f"(reminder {len(self.repairs)}/{self.reminders}).", returncode=1)
 

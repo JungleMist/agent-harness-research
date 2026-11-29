@@ -1,7 +1,13 @@
-"""Online RSI schedule, independent of the evolution strategy."""
+"""RSI iteration axis: offline (train/dev/test rounds) and online (paired batch streams) schedules.
+
+Each evolution step turns one finished batch into RSI trajectory records and calls the atomic
+RSI methods (``rsi.L1.learn``, then ``rsi.L2.evolve`` for l1_l2). The schedule only passes
+the resulting state file to subsequent subject runs.
+"""
+import asyncio
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 import hashlib
-import json
 from pathlib import Path
 import random
 import shutil
@@ -9,7 +15,126 @@ import tomllib
 
 import yaml
 
+from rsi import L1, L2, AgentState, LLMFailure, load_l1_result
+from rsi.store import read_json, write_json
+
 from agent_research.benchmarks.harbor_environment import load_environment_config, require_single_attempt
+from agent_research.optimizations.self_improvement.coach import HarborCoachRunner, ScriptedCoachRunner
+from agent_research.optimizations.self_improvement.protocol import paired_delta, select_splits
+from agent_research.optimizations.self_improvement.records import records_from_run, validate_observer_subject
+from agent_research.optimizations.self_improvement.transport import client_factory, llm_config, scripted_factory
+
+
+class Evolution:
+    """One configured RSI strategy. LLM settings and endpoint capabilities are checked here,
+    before any subject task is dispatched."""
+
+    def __init__(self, protocol, adapter, *, smoke, resume=False):
+        self.adapter, self.smoke, self.resume = adapter, smoke, resume
+        self.online = protocol["mechanism"] == "online"
+        self.llm = llm_config(adapter, smoke=smoke)
+        connect = scripted_factory if smoke else client_factory(adapter)
+        self.l1 = L1(self.llm, protocol["observer"], connect, probe=not smoke)
+        self.l2 = None
+        if protocol["strategy"] == "l1_l2":
+            runner = ScriptedCoachRunner() if smoke else HarborCoachRunner(adapter.config["model"])
+            self.l2 = L2(self.llm, protocol["coach"], runner, connect, probe=not smoke)
+
+    async def __call__(self, run, task_root, ids, destination, round_number, previous=None):
+        """Return the state file for the next subject runs (``previous`` when the update failed)."""
+        checkpoint = destination / "evolution_status.json"
+        if self.resume and checkpoint.exists() and read_json(checkpoint)["status"] == "failed_retained_previous":
+            return previous
+        final = destination / "state.json"
+        if self.resume and final.exists():
+            return final  # Atomic state writes are completion checkpoints.
+        parent = AgentState.load(previous) if previous else None
+        # Offline rounds regenerate the whole pack: the prior pack shaped the train trajectories,
+        # so it is part of the observed agent, not a merge input. Online updates build on it.
+        prior = parent.lesson_pack() if self.online and parent else None
+        metadata = {"engineering_smoke": self.smoke, "round": round_number}
+        l1_dir = destination / "l1"
+        try:
+            if self.resume and (l1_dir / "lessons.json").exists():
+                l1 = load_l1_result(l1_dir)
+            else:
+                batch, records = records_from_run(run, task_root, ids, smoke=self.smoke,
+                                                  id_prefix=f"r{round_number}:")
+                if not self.smoke:
+                    validate_observer_subject(batch, self.adapter, self.llm, destination)
+                l1 = await asyncio.to_thread(self.l1.learn, records, l1_dir, prior=prior,
+                                             resume=self.resume, metadata=metadata)
+        except LLMFailure as error:
+            write_json(checkpoint, {"status": "failed_retained_previous", "stage": "l1",
+                                    "error_type": type(error).__name__, "error": str(error),
+                                    "previous_state": str(previous) if previous else None})
+            return previous
+        if self.l2 is None:
+            AgentState.from_pack(l1.pack, metadata=metadata).save(final)
+            write_json(checkpoint, {"status": "completed", "stage": "l1", "l1_status": l1.status})
+        else:
+            result = await self.l2.evolve(l1, destination / "l2", parent=parent, metadata=metadata)
+            result.state.save(final)
+            write_json(checkpoint, {"status": "completed", "stage": "l2", "l1_status": l1.status,
+                                    "l2_status": result.decision["status"]})
+        return final
+
+
+async def run_offline(dataset, output, config, *, dispatch, evolve, smoke, splits, split_method):
+    output.mkdir(parents=True, exist_ok=False)
+    record = {key: sorted(ids) for key, ids in splits.items()}
+    record.update(engineering_smoke=smoke, k=config["rounds"], status="running", split_method=split_method,
+                  experiment_config=config, stages={}, effects={})
+    protocol = output / "run_protocol.json"
+    write_json(protocol, record)
+
+    async def run_stage(round_number, split, state=None):
+        stage = f"r{round_number}_{split}"
+        result = await dispatch(dataset, output / stage, splits[split], state)
+        record["stages"][stage] = {key: result[key] for key in ("completed", "errors", "reward_metrics")}
+        write_json(protocol, record)
+        if result["errors"]:
+            raise ValueError(f"{stage} had infrastructure errors")
+        return result
+
+    try:
+        await run_stage(0, "train")
+        base_dev = await run_stage(0, "dev")
+        states = {}
+        for round_number in range(1, config["rounds"] + 1):
+            learning = output / f"evolution_round_{round_number}"
+            learning.mkdir()
+            states[round_number] = await evolve(output / f"r{round_number - 1}_train", dataset, splits["train"],
+                                                learning, round_number, states.get(round_number - 1))
+            await run_stage(round_number, "train", states[round_number])
+            dev = await run_stage(round_number, "dev", states[round_number])
+            record["effects"][f"r{round_number}_dev"] = paired_delta(base_dev, dev)
+            write_json(protocol, record)
+        final = config["test_round"]
+        base_test = await run_stage(0, "test")
+        test = await run_stage(final, "test", states[final])
+        record["effects"][f"r{final}_test"] = paired_delta(base_test, test)
+        record["status"] = "completed"
+    except BaseException as error:
+        record.update(status="failed", error_type=type(error).__name__)
+        raise
+    finally:
+        write_json(protocol, record)
+
+
+def offline_splits(dataset, config, *, train=None, dev=None, test=None, train_ratio=None):
+    """Return (splits, split_method); a train_ratio override is written back into config."""
+    ratios = config["split_ratios"]
+    explicit = (train, dev, test) if any(v is not None for v in (train, dev, test)) else None
+    if train_ratio is not None:
+        if explicit is not None or not 0 < train_ratio < 1:
+            raise ValueError("--train-ratio must be between 0 and 1 and cannot be combined with explicit IDs")
+        remaining = 1 - train_ratio
+        ratios = {"train": train_ratio, **{
+            key: remaining * ratios[key] / (ratios["dev"] + ratios["test"]) for key in ("dev", "test")}}
+        config["split_ratios"] = ratios
+    splits = select_splits(dataset, ratios, config["shuffle_seed"], explicit=explicit)
+    return splits, "explicit" if explicit else "category_seeded_shuffle"
 
 
 def task_order(tasks, seed, shuffle):
@@ -90,22 +215,13 @@ def prepare_tasks(dataset, output, environment_config):
     return tasks
 
 
-def write_record(path, record):
-    pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
-    pending.replace(path)
-
-
-def read_record(path):
-    return json.loads(path.read_text())
-
-
 def completed_stream(batch, stream, names):
     checkpoint = batch / f"{stream}_result.json"
     source = checkpoint if checkpoint.exists() else batch / stream / "summary.json"
     if not source.exists():
-        raise ValueError(f"Cannot resume partial stream {batch.name}/{stream}: no complete summary; existing tasks will not be rerun")
-    result = read_record(source)
+        raise ValueError(f"Cannot resume partial stream {batch.name}/{stream}: no complete summary; "
+                         "existing tasks will not be rerun")
+    result = read_json(source)
     rows = result.get("tasks", [])
     if (len(rows) != len(names) or {row["task"] for row in rows} != set(names)
             or result["completed"] + result["errors"] != len(names)
@@ -115,8 +231,8 @@ def completed_stream(batch, stream, names):
 
 
 def resume_record(output, config, *, smoke):
-    """Read-only preflight, usable to audit a legacy interruption without running models."""
-    record = read_record(output / "run_protocol.json")
+    """Read-only preflight, usable to audit an interruption without running models."""
+    record = read_json(output / "run_protocol.json")
     original = record["experiment_config"]
     if (record["mechanism"] != "online" or record["engineering_smoke"] is not smoke
             or any(original.get(key) != config.get(key) for key in ("mechanism", "strategy", "online", "shuffle_seed"))):
@@ -140,14 +256,14 @@ def resume_record(output, config, *, smoke):
     return record
 
 
-async def run_online(dataset, output, config, *, dispatch, evolve, compare, smoke, environment_config, resume=False):
+async def run_online(dataset, output, config, *, dispatch, evolve, compare=paired_delta, smoke,
+                     environment_config, resume=False):
     protocol = output / "run_protocol.json"
     if resume:
         record = resume_record(output, config, smoke=smoke)
         if record["status"] == "completed":
             return
         # Preserve the original protocol and record the intervention change explicitly.
-        from datetime import datetime, timezone
         history = record.setdefault("resumptions", [])
         history.append({"at": datetime.now(timezone.utc).isoformat(), "previous_status": record["status"],
                         "previous_error": record.get("error"), "effective_experiment_config": config})
@@ -160,6 +276,7 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare, smok
         record.pop("error", None)
         record.pop("error_type", None)
     else:
+        output.mkdir(parents=True, exist_ok=False)
         settings = config["online"]
         tasks = prepare_tasks(dataset, output, environment_config)
         order = task_order(tasks, config["shuffle_seed"], settings["shuffle"])
@@ -169,7 +286,7 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare, smok
                   "experiment_config": config, "status": "running", "task_order": order,
                   "batch_plan": batches, "source_dataset": str(dataset), "excluded_from_pairing": [],
                   "batches": []}
-    write_record(protocol, record)
+    write_json(protocol, record)
     state = None
     cumulative = 0
     try:
@@ -188,7 +305,7 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare, smok
                          "stream_order": list(streams), "streams": {},
                          "state_before": str(state.relative_to(output)) if state else None}
                 record["batches"].append(entry)
-            write_record(protocol, record)
+            write_json(protocol, record)
             results = {}
             for stream in streams:
                 if resume and (stream in entry["streams"] or (batch / stream).exists()
@@ -197,10 +314,10 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare, smok
                 else:
                     results[stream] = await dispatch(output / "tasks" / stream, batch / stream,
                                                      names, state if stream == "rsi" else None)
-                    write_record(batch / f"{stream}_result.json", results[stream])
+                    write_json(batch / f"{stream}_result.json", results[stream])
                 entry["streams"][stream] = {key: results[stream][key]
-                                             for key in ("completed", "errors", "reward_metrics", "metrics")}
-                write_record(protocol, record)
+                                            for key in ("completed", "errors", "reward_metrics", "metrics")}
+                write_json(protocol, record)
             failed = {stream: sorted(row["task"] for row in result.get("tasks", []) if row["status"] != "completed")
                       for stream, result in results.items()}
             excluded = sorted(set().union(*failed.values()))
@@ -210,19 +327,19 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare, smok
             entry["excluded_from_pairing"] = excluded
             record["excluded_from_pairing"] = sorted({*record["excluded_from_pairing"], *excluded})
             entry["effect"] = compare(results["control"], results["rsi"])
-            write_record(protocol, record)
+            write_json(protocol, record)
             if index < len(batches):
                 destination = batch / "evolution"
                 destination.mkdir(exist_ok=resume)
                 state = await evolve(batch / "rsi", output / "tasks/rsi", set(names), destination, index, state)
                 status = destination / "evolution_status.json"
-                entry["evolution"] = read_record(status) if status.exists() else {"status": "completed"}
+                entry["evolution"] = read_json(status) if status.exists() else {"status": "completed"}
                 entry["state_after"] = str(state.relative_to(output)) if state else None
                 entry["state_sha256"] = hashlib.sha256(state.read_bytes()).hexdigest() if state else None
-            write_record(protocol, record)
+            write_json(protocol, record)
         record["status"] = "completed"
     except BaseException as error:
         record.update(status="failed", error_type=type(error).__name__, error=str(error))
         raise
     finally:
-        write_record(protocol, record)
+        write_json(protocol, record)
