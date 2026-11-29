@@ -1,7 +1,9 @@
 """Run a registered harness loop on the host with all tool execution routed through Harbor.
 
 Benchmark code knows only the registry and contract types. Every harness saves a native
-chat trajectory; this module derives ATIF and agent/metrics.json from it.
+chat trajectory; this module derives ATIF and agent/metrics.json from it. ATIF observation
+results are enriched with native execution metadata (common/atif.py); a failed run keeps a
+partial ATIF next to its partial native trajectory.
 """
 
 import asyncio
@@ -12,6 +14,7 @@ from agent_research.agents.base import GRADABLE_EXIT_STATUSES
 from agent_research.agents.registry import harness_manifest, load_adapter
 from agent_research.benchmarks.harbor_executor import HarborExecutor
 from agent_research.benchmarks.harbor_setup import inject_documentation, validate_setup
+from agent_research.common.atif import enrich_observations
 from agent_research.common.composition import check_composition
 from agent_research.common.paths import ROOT
 from agent_research.common.task_metrics import chat_trajectory_metrics, write_metrics
@@ -26,6 +29,25 @@ def write_partial_metrics(native: Path, logs_dir: Path) -> None:
     try:
         write_metrics(logs_dir, chat_trajectory_metrics(json.loads(native.read_text())))
     except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def atif_json(atif, messages) -> str:
+    payload = json.loads(atif.model_dump_json())
+    enrich_observations(payload, messages)
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def write_partial_atif(native: Path, logs_dir: Path, session_id: str, manifest) -> None:
+    """Best effort: never mask the original failure."""
+    try:
+        data = json.loads(native.read_text())
+        atif = chat_to_atif(data, session_id)
+        atif.agent.name = manifest.atif_agent_name
+        atif.agent.version = manifest.version
+        atif.notes = (atif.notes or "") + "; partial trajectory of a failed agent run."
+        (logs_dir / "trajectory.json").write_text(atif_json(atif, data.get("messages") or []))
+    except Exception:
         pass
 
 
@@ -73,6 +95,7 @@ class ResearchHarborAgent(BaseAgent):
                 smoke=self.smoke, model_name=self.model_name, executor=executor)
         except BaseException:
             write_partial_metrics(native, self.logs_dir)
+            write_partial_atif(native, self.logs_dir, self.session_id or self.name(), manifest)
             raise
         finally:
             executor.cancel()
@@ -101,7 +124,7 @@ class ResearchHarborAgent(BaseAgent):
                 atif.final_metrics.total_cost_usd = context.cost_usd
                 atif.final_metrics.extra = {**(atif.final_metrics.extra or {}), "summary_calls": len(summaries)}
             atif.notes = (atif.notes or "") + "; totals include tool-free context summary requests (not action steps)."
-        (self.logs_dir / "trajectory.json").write_text(atif.model_dump_json(indent=2))
+        (self.logs_dir / "trajectory.json").write_text(atif_json(atif, data["messages"]))
         context.metadata = {"exit_status": result.get("exit_status"), "engineering_smoke": self.smoke,
                             manifest.version_key: self.version(), "task_metrics": metrics,
                             "cost_estimate_available": data["info"].get("cost_estimate_available", False),
