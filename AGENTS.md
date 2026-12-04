@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repository.
 
 Research scaffold for studying agent-harness optimizations around a pinned baseline: **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04), Python 3.13.x, uv-managed. The current phase runs SpreadsheetBench-2 benchmark trials and RSI self-improvement experiments through Harbor Docker containers. This is research code, not a product.
 
-**Read before editing:** `README.md` (Chinese; chronological source of truth — the newest dated sections win), `CLAUDE.md`, and `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code.
+**Read before editing:** `README.md` (Chinese; chronological source of truth — the newest dated sections win), `CLAUDE.md`, and `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code. For environment-dependent work (Python/uv, Docker/Harbor images, datasets, model endpoints, or setting up a new machine), consult [the server environment guide](docs/server_environment_guide.md) first; it records the current server snapshot and the known server-vs-personal-computer differences.
 
 ## Research principle: factorial treatment effects
 
@@ -98,7 +98,7 @@ Many planned files are **deliberately empty** until their phase starts: everythi
 - Commits should include `.gitmodules`, the submodule gitlink, `.python-version`, and `uv.lock`.
 - The Docker smoke uses an immutable local image ID pinned in `configs/experiments/baseline.yaml` with `pull_policy: never` and `network_mode: none` (Harbor's `network_mode="no-network"` is rejected on this Docker path). On a new machine, load that image first or update the config and re-test.
 - Upstream LiteLLM has a known MCP-import issue (litellm#46045). Task images for the in-container `harbor run -a mini-swe-agent` path carry a `UV_CONSTRAINT` pin in their Dockerfile — see the README's 2026-10-29 section before changing those Dockerfiles.
-- Disk space on the server is tight (root partition ~87% full with ~239G free, checked 2026-11-04; ~96% before the initial setup); plan capacity before adding containers, images, or datasets.
+- Disk space on the server is limited; see the [server environment guide](docs/server_environment_guide.md) for the current snapshot and plan capacity before adding containers, images, or datasets.
 
 ## Trajectory exports
 
