@@ -1,0 +1,279 @@
+"""Run GEPA audit, search, held-out evaluation and the paired timing experiment."""
+
+import argparse
+import json
+import os
+from copy import deepcopy
+from dataclasses import asdict
+from hashlib import sha256
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+from agent_research.common.config import compose_config, extension_options
+from agent_research.common.paths import ROOT
+from agent_research.optimizations.gepa_context.analysis import interaction, paired
+from agent_research.optimizations.gepa_context.audit import run_canary_check
+from agent_research.optimizations.gepa_context.manifest import GepaContextConfig
+from agent_research.optimizations.gepa_context.runner import (
+    HarborGepaEvaluator,
+    ReflectorTransport,
+)
+from agent_research.optimizations.gepa_context.splits import split_dataset
+from gepa import Candidate, EvalScore, GepaEngine, ReflectiveMutator
+from gepa.engine import read, save
+from gepa.types import SlotSpec, digest
+
+
+def run(args):
+    from agent_research.common.llm import resolve_model_config
+
+    from agent_research.benchmarks.harbor_environment import (
+        load_environment_config,
+        save_environment_snapshot,
+    )
+
+    load_dotenv(ROOT / ".env")
+    dataset, output = args.dataset.resolve(), args.output
+    protocol_path = output / "run_protocol.json"
+    previous = read(protocol_path) if protocol_path.is_file() else None
+    if previous and (str(dataset) != previous["dataset"] or args.smoke != previous["engineering_smoke"]):
+        raise ValueError("Choose the dataset and smoke mode belonging to this output")
+    cfg = previous["configuration"] if previous else yaml.safe_load(args.experiment_config.read_text())
+    split = (
+        read(output / "split_manifest.json")
+        if previous
+        else split_dataset(
+            dataset,
+            smoke=args.smoke,
+            **{k: cfg[k] for k in ("ratios", "shuffle_seed", "val_eval_limit", "h3_panel_size")},
+        )
+    )
+    profiles = {k: ROOT / cfg[key] for k, key in (("A", "agent_config"), ("B", "timing_b_config"))}
+    model = ROOT / cfg["model_config"]
+    reflector_path = ROOT / (cfg["reflector"]["model_config"] or cfg["model_config"])
+    snapshots = output / "config_snapshot"
+    environment_path = (
+        snapshots / "environment.yaml"
+        if previous
+        else ROOT / cfg.get("environment_config", "configs/environments/harbor_docker.yaml")
+    )
+    environment, environment_source = load_environment_config(environment_path)
+    if previous:
+        profiles = {k: snapshots / f"{k}.yaml" for k in profiles}
+    resolved = {k: compose_config(p, None if previous else model) for k, p in profiles.items()}
+    mechanisms = {
+        k: GepaContextConfig.model_validate(extension_options(c, "gepa_context"))
+        for k, (c, _) in resolved.items()
+    }
+    initial = Candidate("c0", mechanisms["A"].slots)
+    comparable = []
+    for c, _ in resolved.values():
+        c = deepcopy(c)
+        for ext in c["extensions"]:
+            if ext["name"] == "gepa_context":
+                ext.pop("trigger", None)
+        comparable.append(c)
+    if comparable[0] != comparable[1] or mechanisms["A"].trigger == mechanisms["B"].trigger:
+        raise ValueError("The A and B profiles must differ only in reminder timing")
+    protocol = previous or dict(
+        dataset=str(dataset),
+        engineering_smoke=args.smoke,
+        configuration=cfg,
+        environment_source=environment_source,
+        sources={k: s for k, (_, s) in resolved.items()},
+        split_sha256=digest(split),
+        reflector_source=dict(
+            path=str(reflector_path), sha256=sha256(reflector_path.read_bytes()).hexdigest()
+        ),
+    )
+    if args.dry_run:
+        return dict(
+            protocol=protocol,
+            counts={k: len(split[k]) for k in ("train", "val_active", "val", "test", "h3_panel")},
+            clusters=len({r["cluster_id"] for r in split["tasks"].values()}),
+            per_search_task_limit=len(split["val_active"]) + cfg["search"]["max_eval_calls"],
+            held_out_max=3 * len(split["test"]) + 2 * len(split["h3_panel"]),
+        )
+    seeds = cfg["search_seeds"]
+    if not seeds or len(set(seeds)) != len(seeds) or args.workers < 1:
+        raise ValueError("Expected distinct search seeds and positive workers")
+    for seed in seeds:
+        root = output / f"seed_{seed}"
+        if args.phase == "h3" and not (root / "paired_report.json").is_file():
+            raise ValueError("Run evaluate before standalone h3 to reuse A outcomes")
+        if args.phase == "evaluate" and not (root / "A/search/locked_candidate.json").is_file():
+            raise ValueError("Run search before evaluate")
+    if not previous:
+        output.mkdir(parents=True, exist_ok=False)
+        snapshots.mkdir()
+        save_environment_snapshot(environment, output)
+        save(output / "split_manifest.json", split)
+    # Keep credentials outside persisted profiles, including on subsequent phase invocations.
+    for label, source in (("subject", model), ("reflector", reflector_path)):
+        profile = yaml.safe_load(source.read_text())["model"]
+        concrete = resolve_model_config(profile)
+        key_var = "GEPA_" + label.upper() + "_API_KEY"
+        if concrete["api_key"]:
+            os.environ[key_var] = concrete["api_key"]
+        if not previous:
+            protected = (
+                profile
+                | concrete
+                | {"resolved": True, "api_key": "${" + key_var + "}" if concrete["api_key"] else None}
+            )
+            (snapshots / f"{label}.yaml").write_text(yaml.safe_dump({"model": protected}))
+    if not previous:
+        for arm, (config, _) in resolved.items():
+            config = dict(config)
+            config["model"] = yaml.safe_load((snapshots / "subject.yaml").read_text())["model"]
+            (snapshots / f"{arm}.yaml").write_text(yaml.safe_dump(config))
+        save(protocol_path, protocol)
+    profiles = {arm: snapshots / f"{arm}.yaml" for arm in profiles}
+    model = snapshots / "subject.yaml"
+    reflector_path = snapshots / "reflector.yaml"
+
+    def evaluator(arm, path):
+        return HarborGepaEvaluator(
+            dataset,
+            path,
+            split,
+            profiles[arm],
+            model,
+            args.workers,
+            args.smoke,
+            snapshots / "environment.yaml",
+        )
+
+    audit = output / "audit.json"
+    if not audit.exists():
+        report = {}
+        for arm in profiles:
+            config = resolved[arm][0]
+            report[arm] = run_canary_check(config["prompts"], mechanisms[arm].trigger, initial.slots)
+            sample = evaluator(arm, output / "audit" / arm).evaluate(
+                initial, split["train"][: cfg.get("audit_tasks", 4)], stage="baseline", seed=seeds[0]
+            )
+            # Each native log retains the per-call hash of the exact post-compaction messages.
+            real_calls = []
+            for trace in sorted((output / "audit" / arm).glob("**/agent/*.trajectory.json")):
+                log = read(trace).get("info", {}).get("gepa_context", {}).get("exposure_log", [])
+                real_calls.append({"trajectory": str(trace.relative_to(output)), "calls": log})
+            report[arm]["harbor_outbound"] = real_calls
+            report[arm]["training_baseline"] = [asdict(r.score) for r in sample]
+            report[arm]["observed_slots"] = sorted({k for r in sample for k in r.score.exposed_slots})
+            report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
+            report[arm]["admitted"] = args.smoke or (
+                report[arm]["baseline_pass_and_fail"]
+                and {"system_role", "task_framing", "turn_state_reminder"}
+                <= set(report[arm]["observed_slots"])
+                and any((output / "audit" / arm).glob("**/artifacts/workbooks/**/*.xlsx"))
+            )
+        save(audit, report)
+    if args.phase == "audit":
+        return {"audit": str(audit)}
+    for arm in ("A", "B") if args.phase in {"h3", "all"} else ("A",):
+        if not read(audit)[arm]["admitted"]:
+            raise ValueError(f"Insufficient real baseline evidence for {arm}; see {audit}")
+
+    def search(arm, root, seed):
+        directory = root / arm / "search"
+        if (directory / "search_cost.json").exists():
+            return
+        options = dict(cfg["search"])
+        reflector = ReflectorTransport(
+            reflector_path, profiles[arm], root / arm / "reflection_cost.json", args.smoke
+        )
+        mutator = ReflectiveMutator(
+            reflector,
+            update_mode=options.pop("update_mode"),
+            feedback_mode=options.pop("feedback_mode"),
+            output_retries=cfg["reflector"]["output_retries"],
+            specs=[SlotSpec(k, v) for k, v in mechanisms[arm].slot_max_chars.items()],
+        )
+        GepaEngine(
+            evaluator(arm, root / arm / "trials"),
+            mutator,
+            directory,
+            seed=seed,
+            config_sha256=digest([protocol, arm]),
+            **options,
+        ).run(initial, split["train"], split["val_active"], resume=args.resume)
+        rows = read(directory / "eval_cache.json").values()
+        costs = [r["score"]["cost"] for r in rows] + reflector.costs
+        save(
+            directory / "search_cost.json",
+            dict(
+                task_evaluations=len(rows),
+                task_usage={
+                    k: {
+                        "known_sum": sum(r["score"][k] for r in rows if r["score"][k] is not None),
+                        "measured_tasks": sum(r["score"][k] is not None for r in rows),
+                    }
+                    for k in ("input_tokens", "output_tokens", "wall_seconds")
+                },
+                reflection_usage=[r.get("usage") for r in reflector.calls],
+                attempts=sum(r["score"]["attempt_count"] for r in rows),
+                reflection_calls=len(reflector.calls),
+                known_cost_usd=sum(c for c in costs if c is not None),
+                cost_coverage=sum(c is not None for c in costs) / len(costs),
+            ),
+        )
+
+    def measure(arm, root, seed, dose, tasks):
+        c = Candidate.load(read(root / arm / "search/checkpoints" / f"dose_{dose}.json"))
+        path = root / arm / "held_out" / (c.sha256 + ".json")
+        if not path.exists():
+            records = evaluator(arm, root / arm / "trials").evaluate(c, tasks, stage="held_out", seed=seed)
+            save(path, {r.score.task_id: asdict(r.score) for r in records})
+        return {t: EvalScore(**r) for t, r in read(path).items()}
+
+    effects = {}
+    for seed in seeds:
+        root = output / f"seed_{seed}"
+        for arm in ("A", "B"):
+            if arm == "B" and args.phase not in {"all", "h3"}:
+                continue
+            search(arm, root, seed)
+    for seed in seeds:
+        root = output / f"seed_{seed}"
+        if args.phase == "search":
+            continue
+        test = split["test"]
+        panel = split["h3_panel"]
+        clusters = {t: split["tasks"][t]["cluster_id"] for t in test}
+        a0, half, a1 = [measure("A", root, seed, d, test) for d in ("0", "half", "full")]
+        report = {d: paired(a0, arm, clusters, seed=seed) for d, arm in (("half", half), ("full", a1))}
+        save(root / "paired_report.json", report)
+        effects[seed] = report["full"]["delta_pp"]
+        if args.phase in {"all", "h3"}:
+            b0, b1 = [measure("B", root, seed, d, panel) for d in ("0", "full")]
+            save(
+                root / "interaction_report.json",
+                interaction(a0, a1, b0, b1, {t: clusters[t] for t in panel}, seed=seed),
+            )
+    if effects:
+        valid = [e for e in effects.values() if e is not None]
+        save(
+            output / "seed_effects.json",
+            dict(delta_pp=effects, range_pp=[min(valid), max(valid)] if valid else None),
+        )
+    return dict(output=str(output), phase=args.phase, engineering_smoke=args.smoke)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--experiment-config", type=Path, default=ROOT / "configs/experiments/gepa_v1.yaml")
+    p.add_argument("--dataset", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--phase", choices=("audit", "search", "evaluate", "h3", "all"), default="all")
+    p.add_argument("--workers", type=int, default=1)
+    for option in ("dry-run", "smoke", "resume"):
+        p.add_argument("--" + option, action="store_true")
+    args = p.parse_args()
+    print(json.dumps(run(args), indent=2))
+
+
+if __name__ == "__main__":
+    main()

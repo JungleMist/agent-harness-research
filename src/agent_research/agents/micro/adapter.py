@@ -76,6 +76,13 @@ class MicroAdapter:
         context_options = extension_options(self.config, "context_management")
         ssb_tools = extension_options(self.config, "ssb-tools") is not None
         prompts = self.config.get("prompts", options)
+        gepa = None
+        gepa_options = extension_options(self.config, "gepa_context")
+        if gepa_options is not None:
+            from agent_research.optimizations.gepa_context.injection import GepaContextRuntime
+            gepa = GepaContextRuntime(gepa_options)
+            prompts = gepa.templates(prompts)
+            options.update({k: prompts[k] for k in ("system_template","instance_template")})
         archive_observations = bool(context_options and context_options.get("observation_truncation", {}).get("enabled", False))
         task_vars = task_variables(prompts, task)
         budget = Budget(options.get("step_limit", 0), options.get("cost_limit", 0.0),
@@ -100,6 +107,7 @@ class MicroAdapter:
             from agent_research.optimizations.context_management import ContextManagementConfig, input_limit
             context = ManagedContext(ContextManagementConfig.model_validate(context_options), prompts, transport,
                                      budget, input_limit(self.config["model"]))
+        context.gepa = gepa
         parser = (SpreadsheetParser(tools, prompts.get("format_error_template"))
                   if ssb_tools or "format_error_template" in prompts else PlainParser())
         observer = PromptObserver(prompts) if "next_step_template" in prompts else PlainObserver()
@@ -118,5 +126,7 @@ class MicroAdapter:
             costs += getattr(context, "summary_usage", [])
             loop.extra_info["cost_estimate_available"] = (not smoke and bool(costs)
                                                          and all(c.get("cost_available", False) for c in costs))
+            if gepa:
+                loop.extra_info["gepa_context"] = {"exposure_log": gepa.log}
             data = loop.save()
         return result, data

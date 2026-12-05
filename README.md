@@ -1045,3 +1045,7 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 - 新的进化目录布局见设计文档。2026-11-24 之前的 RSI 输出只能只读分析，不能 `--resume`。
 
 详见 [RSI 设计文档 · 模块边界](docs/architecture/rsi_self_improvement.md)。
+
+## 2026-12-05 GEPA 上下文实验
+
+运行入口为 `scripts/run_gepa_experiment.py`，配置为 `configs/experiments/gepa_v1.yaml`。五槽提示支持 mini 与 micro，搜索、曝光审计、工作簿成组切分、留出评测和时机交互实验的命令与产物见 [GEPA 实施修订](docs/architecture/gepa_context_optimization.md#8-2026-12-05-实施修订与运行方式)。本地可用 mini-dataset 运行 dry-run 与离线 smoke。

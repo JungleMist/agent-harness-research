@@ -45,7 +45,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
               command_timeout: int | None = None, smoke: bool = False, *,
               agent_config: Path | None = None, model_config: Path | None = None,
               prompt_config: Path | None = None, environment_config: Path | None = None,
-              rsi_state: Path | None = None, coach_output_retries: int | None = None):
+              gepa_candidate: Path | None = None, rsi_state: Path | None = None, coach_output_retries: int | None = None):
     environment, environment_source = load_environment_config(environment_config or DEFAULT_ENVIRONMENT_CONFIG)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG, model_config=model_config, prompt_config=prompt_config)
     config = adapter.config
@@ -54,6 +54,11 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
             raise ValueError("Coach output retries require mini_swe and a nonnegative count")
         config["agent"]["coach_output_retries"] = coach_output_retries
     lesson_metadata = {}
+    if gepa_candidate is not None:
+        if rsi_state is not None:
+            raise ValueError("Choose only one of GEPA and RSI")
+        from agent_research.optimizations.gepa_context.runner import apply_candidate
+        lesson_metadata["gepa_candidate"] = apply_candidate(config, gepa_candidate, smoke=smoke)
     if rsi_state is not None:
         from agent_research.optimizations.self_improvement.apply import apply_state
 
@@ -74,7 +79,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
         config["model"] = {"resolved": True, "name": model, "base_url": resolved["base_url"],
                            "api_key": "${" + key_env + "}" if resolved["api_key"] else None,
                            "cost_tracking": adapter.resolve_cost_tracking(resolved["base_url"]),
-                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "thinking_token_budget"}},
+                           **{key:value for key,value in config["model"].items() if key in {"max_input_tokens", "max_output_tokens", "seed", "temperature", "top_p", "thinking", "enable_thinking", "thinking_token_budget"}},
                            **adapter.resolve_request_config()}
         config["agent"].update(step_limit=steps, wall_time_limit_seconds=wall, command_timeout_seconds=command_timeout)
         # Historical file name; the snapshot may select any registered harness.
@@ -142,12 +147,14 @@ def main():
     p.add_argument("--environment-config", type=Path,
                    help="Harbor environment YAML (JobConfig subset; default: configs/environments/harbor_docker.yaml)")
     p.add_argument("--coach-output-retries", type=int, help=argparse.SUPPRESS)
-    p.add_argument("--rsi-state", type=Path, help="Validated RSI agent state (rsi.AgentState JSON)")
+    intervention = p.add_mutually_exclusive_group()
+    intervention.add_argument("--gepa-candidate", type=Path)
+    intervention.add_argument("--rsi-state", type=Path, help="Validated RSI agent state (rsi.AgentState JSON)")
     a = p.parse_args()
     try:
         result = asyncio.run(run(a.task, a.output, a.model, a.steps, a.wall_time, a.command_timeout, a.smoke,
                                  agent_config=a.agent_config, model_config=a.model_config, prompt_config=a.prompt_config,
-                                 environment_config=a.environment_config, rsi_state=a.rsi_state,
+                                 environment_config=a.environment_config, rsi_state=a.rsi_state, gepa_candidate=a.gepa_candidate,
                                  coach_output_retries=a.coach_output_retries))
     except (OSError, ValueError) as error:
         p.error(str(error))

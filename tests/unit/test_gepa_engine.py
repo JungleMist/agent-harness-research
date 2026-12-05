@@ -1,0 +1,130 @@
+import ast
+import json
+import sys
+from pathlib import Path
+from random import Random
+
+from gepa import (
+    Candidate,
+    EvalScore,
+    GepaEngine,
+    ParetoArchive,
+    ReflectiveMutator,
+    SystemAwareMerger,
+    TaskRollout,
+)
+from gepa.types import SLOT_NAMES
+from gepa.validation import validate
+
+
+def test_stdlib_boundary():
+    for p in Path("src/gepa").glob("*.py"):
+        for node in ast.walk(ast.parse(p.read_text())):
+            if isinstance(node, ast.ImportFrom) and not node.level:
+                assert node.module.split(".")[0] in sys.stdlib_module_names
+            if isinstance(node, ast.Import):
+                assert all(n.name.split(".")[0] in sys.stdlib_module_names for n in node.names)
+
+
+C0 = Candidate("c0", dict.fromkeys(SLOT_NAMES, "x"))
+
+
+def test_validation():
+    for value in ("", "a" * 801, "</state_reminder>"):
+        assert not validate(dict(C0.slots, system_role=value))[0]
+    assert not validate(dict(C0.slots, system_role="y"), parent=C0, target_slots=["task_framing"])[0]
+
+
+def test_mutation_feedback_and_retry():
+    row = TaskRollout(
+        EvalScore("t", "completed", 0, exposed_slots=["format_recovery"]),
+        instruction="private fixture detail",
+    )
+    prompts = []
+
+    def client(prompt):
+        prompts.append(prompt)
+        return "bad" if len(prompts) == 1 else '{"format_recovery":"fixed"}'
+
+    attempts = []
+    child = ReflectiveMutator(client, feedback_mode="score_only").propose(C0, [row], 1, Random(2), attempts)
+    assert len(attempts) == 2 and child.updated_slots == ("format_recovery",)
+    assert "private fixture detail" not in prompts[0]
+    assert ReflectiveMutator(client).propose(C0, [], 2, Random(0), []) is None
+
+
+def test_frontier_merge_and_ties():
+    archive = ParetoArchive()
+
+    def add(c, x, y):
+        archive.add(c, [EvalScore(k, "completed", 0, s, s) for k, s in (("x", x), ("y", y))])
+
+    add(C0, 0, 0)
+    a = Candidate("a", dict(C0.slots, system_role="A"), ("c0",), generation=1)
+    b = Candidate("b", dict(C0.slots, task_framing="B"), ("c0",), generation=2)
+    add(a, 1, 0)
+    add(b, 0, 1)
+    assert archive.frontier() == ["a", "b"] and archive.best() == a
+    merged = SystemAwareMerger().propose(archive, 3, set())
+    assert merged.slots["system_role"] == "A" and merged.slots["task_framing"] == "B"
+    assert SystemAwareMerger().propose(archive, 4, {merged.sha256}) is None
+
+
+def test_budget_cache_and_resume(tmp_path):
+    class Evaluator:
+        calls = []
+
+        def evaluate(self, c, tasks, *, stage, seed):
+            self.calls.extend((t, c.sha256) for t in tasks)
+            return [
+                TaskRollout(EvalScore(t, "completed", int(c != C0), exposed_slots=["system_role"]))
+                for t in tasks
+            ]
+
+    ev = Evaluator()
+    mutator = ReflectiveMutator(lambda prompt: json.dumps({"system_role": "rewritten"}))
+    engine = GepaEngine(
+        ev, mutator, tmp_path, seed=3, config_sha256="cfg", max_candidates=4, max_eval_calls=3
+    )
+    first = engine.run(C0, ["t"], ["v"])
+    assert first != C0 and len(ev.calls) == len(set(ev.calls)) == 4
+    assert engine.run(C0, ["t"], ["v"], resume=True).sha256 == first.sha256
+    assert len(ev.calls) == 4
+    assert {f.stem for f in (tmp_path / "checkpoints").iterdir()} == {"dose_0", "dose_half", "dose_full"}
+
+
+def test_resume_reuses_a_proposal_after_interrupted_validation(tmp_path):
+    class InterruptedEvaluator:
+        failed = False
+
+        def evaluate(self, c, tasks, *, stage, seed):
+            if c.origin == "mutation" and stage == "validation" and not self.failed:
+                self.failed = True
+                raise OSError("interrupted")
+            return [
+                TaskRollout(
+                    EvalScore(t, "completed", float(c.origin == "mutation"), exposed_slots=("system_role",))
+                )
+                for t in tasks
+            ]
+
+    import pytest
+
+    prompts = []
+
+    def reflect(prompt):
+        prompts.append(prompt)
+        return '{"system_role":"edit"}'
+
+    engine = GepaEngine(
+        InterruptedEvaluator(),
+        ReflectiveMutator(reflect),
+        tmp_path,
+        config_sha256="cfg",
+        seed=42,
+        max_candidates=1,
+    )
+    with pytest.raises(OSError, match="interrupted"):
+        engine.run(C0, ["t"], ["v"])
+    assert engine.run(C0, ["t"], ["v"], resume=True).origin == "mutation"
+    assert len(prompts) == 1

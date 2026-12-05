@@ -14,7 +14,7 @@ from jinja2 import Environment, StrictUndefined, Template, TemplateSyntaxError, 
 TEMPLATE_FIELDS = {"system_template", "instance_template"}
 OPTIONAL_FIELDS = {"next_step_template", "next_step_no_output_template",
                    "next_step_truncated_observation_template", "command_cancelled_timeout_template",
-                   "max_observation_length", "summary_instruction", "format_error_template"}
+                   "next_step_error_template", "max_observation_length", "summary_instruction", "format_error_template"}
 
 
 def validate_prompts(prompts: dict) -> dict:
@@ -73,9 +73,11 @@ def render_observations(prompts: dict, message: dict, outputs: list[dict], templ
             template = prompts["next_step_no_output_template"]
         elif len(text) > maximum and not output.get("extra", {}).get("observation_artifact"):
             template = prompts["next_step_truncated_observation_template"]
+        elif output.get("returncode") not in (None, 0) and "next_step_error_template" in prompts:
+            template = prompts["next_step_error_template"]
         else:
             template = prompts["next_step_template"]
-        content = Template(template, undefined=StrictUndefined).render(observation=text,
+        content = Template(template, undefined=StrictUndefined).render(observation=text, returncode=output.get("returncode"),
             max_observation_length=maximum, elided_chars=max(0, len(text) - maximum), **(template_vars or {}))
         rendered.append({"role": "tool", "tool_call_id": action["tool_call_id"], "content": content,
             "extra": {"raw_output": text, "returncode": output.get("returncode"),

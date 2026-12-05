@@ -97,12 +97,17 @@ class PlainObserver:
 
 
 class NoContext:
+    gepa = None
     """context.prepare: send the stored history unchanged."""
 
     def prepare(self, messages):
         return messages
 
     def query(self, transport, history):
+        if self.gepa:
+            self.gepa.before_prepare(history)
+            history = self.gepa.outbound(history)
+            self.gepa.audit(api_messages(history))
         return transport.query(history)
 
     def serialize(self):
@@ -141,6 +146,7 @@ class PromptObserver:
 
 
 class ManagedContext:
+    gepa = None
     """LastNObservations + compaction; summaries are tool-free requests on the shared budget.
 
     Budget, deadline and context failures end the run as the source harness does:
@@ -168,6 +174,8 @@ class ManagedContext:
     def prepare(self, messages):
         from agent_research.optimizations.context_management import ContextWindowExceededError, CostLimitExceededError
         try:
+            if self.gepa:
+                self.gepa.before_prepare(messages)
             return self.pipeline.prepare(messages)
         except (ContextWindowExceededError, CostLimitExceededError) as error:
             raise self._stop(error) from error
@@ -178,10 +186,13 @@ class ManagedContext:
         from agent_research.optimizations.context_management import ContextWindowExceededError
         current = history
         for attempt in range(2):
-            self.context_requests.append(self.pipeline.request_record(current, api_messages(current), bool(attempt),
-                                                                      transport.count(current)))
+            outbound = self.gepa.outbound(current) if self.gepa else current
+            if self.gepa:
+                self.gepa.audit(api_messages(outbound))
+            self.context_requests.append(self.pipeline.request_record(current, api_messages(outbound), bool(attempt),
+                                                                      transport.count(outbound)))
             try:
-                return transport.query(current)
+                return transport.query(outbound)
             except litellm.ContextWindowExceededError:
                 try:
                     if attempt:

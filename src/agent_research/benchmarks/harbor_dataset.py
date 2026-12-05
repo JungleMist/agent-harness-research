@@ -59,6 +59,7 @@ def positive_int(value):
 
 
 def add_dataset_arguments(parser):
+    parser.add_argument("--gepa-candidate", type=Path)
     parser.add_argument("--workers", type=positive_int, help="Concurrent dataset tasks (default: 1)")
     parser.add_argument("--dry-run", action="store_true", help="Dataset discovery/config preview; no run directory or inference")
 
@@ -66,12 +67,14 @@ def add_dataset_arguments(parser):
 def dataset_options(args):
     return {name: getattr(args, name) for name in (
         "model", "steps", "command_timeout", "agent_config", "model_config", "prompt_config", "environment_config"
-    )} | {"wall": args.wall_time, "workers": args.workers or 1, "dry_run": args.dry_run}
+    )} | {"wall": args.wall_time, "workers": args.workers or 1, "dry_run": args.dry_run, "gepa_candidate": args.gepa_candidate}
 
 
 async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, steps=None,
                       wall=None, command_timeout=None, workers=1, dry_run=False, smoke=False,
-                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, rsi_state=None):
+                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, rsi_state=None, gepa_candidate=None, eval_seed=None):
+    if rsi_state is not None and gepa_candidate is not None:
+        raise ValueError("Choose only one of GEPA and RSI")
     dataset = dataset.expanduser().resolve()
     if not dataset.is_dir():
         raise ValueError(f"Dataset directory not found: {dataset}")
@@ -96,6 +99,8 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
     require_single_attempt(environment)
     adapter = load_adapter(agent_config or DEFAULT_HARBOR_AGENT_CONFIG,
                            model_config=model_config, prompt_config=prompt_config)
+    if eval_seed is not None:
+        adapter.config["model"]["seed"] = eval_seed
     resolved = {"name": SMOKE_MODEL, "base_url": None, "api_key": None} if smoke else adapter.resolve_model_config(model)
     model = resolved["name"]
     steps = adapter.config["agent"].get("step_limit", 30) if steps is None else steps
@@ -126,6 +131,10 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
         (output / "batch_config.json").write_text(json.dumps(config, indent=2) + "\n")
         (output / "tasks.nul").write_bytes(b"".join(str(path).encode() + b"\0" for path in tasks))
         profiles = ["--agent-config", str(snapshot), "--environment-config", str(environment_snapshot)]
+        if gepa_candidate is not None:
+            candidate_snapshot = snapshot.parent / "gepa_candidate.json"
+            candidate_snapshot.write_bytes(gepa_candidate.read_bytes())
+            profiles += ["--gepa-candidate", str(candidate_snapshot)]
         if rsi_state is not None:
             state_snapshot = snapshot.parent / "rsi_state.json"
             state_snapshot.write_bytes(rsi_state.read_bytes())

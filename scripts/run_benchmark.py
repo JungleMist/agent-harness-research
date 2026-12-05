@@ -101,7 +101,7 @@ def main():
                         "configs/environments/harbor_docker.yaml for dataset, harbor_docker_smoke.yaml for smoke)")
     args = parser.parse_args()
     if args.smoke and (args.dry_run or any(value is not None for value in (
-        args.model, args.steps, args.wall_time, args.command_timeout, args.workers
+        args.model, args.steps, args.wall_time, args.command_timeout, args.workers, args.gepa_candidate
     ))):
         parser.error("--model, budget flags, --workers and --dry-run require --dataset")
     load_dotenv(ROOT / ".env")

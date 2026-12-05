@@ -24,12 +24,13 @@ from agent_research.tools.function_calls import ParseError, parse_function_call
 
 
 class ComposedModel(CredentialSafeLitellmModel):
-    def __init__(self, *, context_options=None, ssb_tools=False, prompts=None, max_input_tokens=None, **kwargs):
+    def __init__(self, *, gepa=None, context_options=None, ssb_tools=False, prompts=None, max_input_tokens=None, **kwargs):
         super().__init__(**kwargs)
         self.tools = [deepcopy(BASH_TOOL)]
         if ssb_tools:
             from agent_research.tools.spreadsheet import tool_schemas
             self.tools = tool_schemas(BASH_TOOL)
+        self.gepa = gepa
         self.ssb_tools = ssb_tools
         self.prompts = deepcopy(prompts or {})
         self.max_input_tokens = max_input_tokens
@@ -87,17 +88,26 @@ class ComposedModel(CredentialSafeLitellmModel):
         return count_tokens(self.config.model_name, self._prepare_messages_for_api(history), self.tools)
 
     def prepare_context(self, messages):
+        if self.gepa:
+            self.gepa.before_prepare(messages)
         return self.pipeline.prepare(messages) if self.pipeline else messages
 
     def query(self, messages, **kwargs):
         if self.pipeline is None:
+            if self.gepa:
+                self.gepa.before_prepare(messages)
+                messages = self.gepa.outbound(messages)
+                self.gepa.audit(self._prepare_messages_for_api(messages))
             return super().query(messages, **kwargs)
         current = messages
         for attempt in range(2):
-            prepared = self._prepare_messages_for_api(current)
-            self.context_requests.append(self.pipeline.request_record(current, prepared, bool(attempt), self.count_tokens(current)))
+            outbound = self.gepa.outbound(current) if self.gepa else current
+            prepared = self._prepare_messages_for_api(outbound)
+            if self.gepa:
+                self.gepa.audit(prepared)
+            self.context_requests.append(self.pipeline.request_record(current, prepared, bool(attempt), self.count_tokens(outbound)))
             try:
-                return super().query(current, **kwargs)
+                return super().query(outbound, **kwargs)
             except litellm.ContextWindowExceededError:
                 if attempt or self.context is None:
                     raise ContextWindowExceededError("Model rejected the compressed context") from None
@@ -127,6 +137,8 @@ class ComposedModel(CredentialSafeLitellmModel):
 
     def serialize(self):
         result = super().serialize()
+        if self.gepa:
+            result["info"]["gepa_context"] = {"exposure_log": self.gepa.log}
         if self.pipeline:
             result["info"]["context_management"] = {
                 "configuration": self.context_options.model_dump(),

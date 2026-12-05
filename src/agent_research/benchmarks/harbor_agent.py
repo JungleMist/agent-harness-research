@@ -115,7 +115,7 @@ class ResearchHarborAgent(BaseAgent):
             atif.final_metrics.total_prompt_tokens = context.n_input_tokens
             atif.final_metrics.total_completion_tokens = context.n_output_tokens
             atif.final_metrics.total_cached_tokens = context.n_cache_tokens
-        recorded_extensions = {key: data["info"][key] for key in ("context_management", "ssb-tools", "baseline")
+        recorded_extensions = {key: data["info"][key] for key in ("context_management", "ssb-tools", "baseline", "gepa_context")
                                if key in data["info"]}
         if recorded_extensions:
             atif.extra = {**(atif.extra or {}), **recorded_extensions}

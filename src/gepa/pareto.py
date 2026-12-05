@@ -1,0 +1,41 @@
+from statistics import mean
+
+
+def aggregate(scores):
+    return tuple(map(mean, zip(*(s.search_key for s in scores), strict=True)))
+
+
+class ParetoArchive:
+    def __init__(self):
+        self.pool = {}
+        self.rows = {}
+
+    def add(self, candidate, scores):
+        row = {s.task_id: s for s in scores}
+        if not row or self.rows and row.keys() != next(iter(self.rows.values())).keys():
+            raise ValueError("Validation tasks must match")
+        self.pool[candidate.id] = candidate
+        self.rows[candidate.id] = row
+
+    def dominates(self, a, b):
+        comparisons = [(s.search_key, self.rows[b][t].search_key) for t, s in self.rows[a].items()]
+        return all(x >= y for x, y in comparisons) and any(x > y for x, y in comparisons)
+
+    def frontier(self):
+        return [a for a in self.pool if not any(self.dominates(b, a) for b in self.pool)]
+
+    def sample(self, rng):
+        front = self.frontier()
+        weights = dict.fromkeys(front, 0.0)
+        for task in self.rows[front[0]]:
+            best = max(self.rows[c][task].search_key for c in front)
+            winners = [c for c in front if self.rows[c][task].search_key == best]
+            for c in winners:
+                weights[c] += 1 / len(winners)
+        return self.pool[rng.choices(front, weights=list(weights.values()))[0]]
+
+    def best(self):
+        def rank(c):
+            return (*aggregate(self.rows[c.id].values()), -sum(map(len, c.slots.values())), -c.generation)
+
+        return max(self.pool.values(), key=rank)
