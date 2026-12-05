@@ -1049,3 +1049,4 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 ## 2026-12-05 GEPA 上下文实验
 
 运行入口为 `scripts/run_gepa_experiment.py`，配置为 `configs/experiments/gepa_v1.yaml`。五槽提示支持 mini 与 micro，搜索、曝光审计、工作簿成组切分、留出评测和时机交互实验的命令与产物见 [GEPA 实施修订](docs/architecture/gepa_context_optimization.md#8-2026-12-05-实施修订与运行方式)。本地可用 mini-dataset 运行 dry-run 与离线 smoke。
+弱任务模型 cell 见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`：task model 为本地 qwen3.5-4B（8002），反思模型为 Featherless `deepseek-ai/DeepSeek-V4.1-Flash-1017`。qwen3.5-4B 在 SpreadsheetBench-2 上二值 reward 为 0（audit 0/4，补测 Financial/Template 0/6），该配置按 [8.1 节](docs/architecture/gepa_context_optimization.md#81-弱任务模型下的连续主终点修订2026-12-05) 放宽准入并改用 `modification_accuracy` 作为配对主终点。

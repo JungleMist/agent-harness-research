@@ -23,15 +23,19 @@ def interval(values, clusters, n, seed):
     return [draws[round((n - 1) * p)] for p in (0.025, 0.975)]
 
 
-def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
+def paired(control, treatment, clusters, *, metric="reward", n_bootstrap=10000, seed=42):
+    if metric not in {"reward", "modification_accuracy", "regression_accuracy"}:
+        raise ValueError("Unsupported primary metric")
     tasks = set(clusters)
     if set(control) != tasks or set(treatment) != tasks or not tasks:
         raise ValueError("Expected a record for every dispatched task in both arms")
     differences, lower, upper = {}, [], []
     for t in sorted(tasks):
-        a, b = control[t].reward, treatment[t].reward
+        a, b = getattr(control[t], metric), getattr(treatment[t], metric)
         if a is not None and b is not None:
             differences[t] = 100 * (b - a)
+        if metric != "reward":
+            continue
         lower.append(100 * ((0 if b is None else b) - (1 if a is None else a)))
         upper.append(100 * ((1 if b is None else b) - (0 if a is None else a)))
     secondary = {}
@@ -62,9 +66,15 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
 
     def arm(scores):
         vals = [s.reward for s in scores.values() if s.reward is not None]
-        return {"pass_rate": mean(vals) if vals else None, "scoring_coverage": len(vals) / len(tasks)}
+        chosen = [getattr(s, metric) for s in scores.values() if getattr(s, metric) is not None]
+        return {
+            "pass_rate": mean(vals) if vals else None,
+            "scoring_coverage": len(vals) / len(tasks),
+            "primary_mean": mean(chosen) if chosen else None,
+        }
 
     return dict(
+        primary_metric=metric,
         control=arm(control),
         treatment=arm(treatment),
         pairs=len(differences),
@@ -74,16 +84,16 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
         wins=sum(v > 0 for v in differences.values()),
         losses=sum(v < 0 for v in differences.values()),
         ties=sum(v == 0 for v in differences.values()),
-        manski_pp=[mean(lower), mean(upper)],
+        manski_pp=[mean(lower), mean(upper)] if metric == "reward" else None,
         cluster_ci_pp=interval(differences, clusters, n_bootstrap, seed),
         secondary=secondary,
     )
 
 
-def interaction(a0, a1, b0, b1, clusters, *, n_bootstrap=10000, seed=42):
+def interaction(a0, a1, b0, b1, clusters, *, metric="reward", n_bootstrap=10000, seed=42):
     rows = {}
     for t in sorted(clusters):
-        a, x, b, y = [arm[t].reward for arm in (a0, a1, b0, b1)]
+        a, x, b, y = [getattr(arm[t], metric) for arm in (a0, a1, b0, b1)]
         if None not in (a, x, b, y):
             rows[t] = (100 * (x - a), 100 * (b - a), 100 * ((y - b) - (x - a)))
     result = {}
@@ -94,4 +104,5 @@ def interaction(a0, a1, b0, b1, clusters, *, n_bootstrap=10000, seed=42):
             cluster_ci_pp=interval(values, clusters, n_bootstrap, seed),
             pairs=len(rows),
         )
+    result["primary_metric"] = metric
     return result

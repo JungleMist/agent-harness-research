@@ -1,0 +1,16 @@
+# Environment-based Featherless profile used as the GEPA reflection model.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/deepseek-ai/DeepSeek-V4.1-Flash-1017
+  base_url: ${FEATHERLESS_BASE_URL}
+  api_key: ${FEATHERLESS_API_KEY}
+  cost_tracking: ignore_errors
+  request_timeout: 300
+  retry:
+    retries: 20
+    min_wait: 10
+    max_wait: 120
+
+  max_input_tokens: 32000
+  max_output_tokens: 4000

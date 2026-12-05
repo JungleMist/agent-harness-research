@@ -70,7 +70,7 @@
 
 切分按输入文件哈希、多表名称集合及两类模型题的来源前缀与表名相似度构建连通分量，记录合并原因和未合并的近重复。35/20/45 是按题数的目标比例。簇数、类别覆盖和实际分母取自 split_manifest.json。验证活跃面板默认最多 16 题，H3 面板最多 24 题。测试集大小与工作簿聚类本身不足以确定最小可检测效应。
 
-独立的标准库包 src/gepa 实现逐题 Pareto 采样、定向或整包反思、互不重叠的跨槽合并、配对小批次门禁和持久化搜索。验证排序先看二值分，再看两项连续准确率均值，然后比较文本长度及生成顺序。每三轮尝试一次合并，整包模式关闭合并。两机制独立从 C₀ 搜索，共用训练、验证与测试清单。主终点使用留出集二值 reward 配对差，区间按工作簿簇重采样。缺失评分仅对缺失的一侧取极值。双账本分别保存在 search_cost.json 和 paired_report.json 的 secondary.cost。未知价格保留缺失。美元预算按返回费用检查，在未报价的端点无法执行；最后一个已派发评估的费用只能在完成后获知。
+独立的标准库包 src/gepa 实现逐题 Pareto 采样、定向或整包反思、互不重叠的跨槽合并、配对小批次门禁和持久化搜索。验证排序先看二值分，再看两项连续准确率均值，然后比较文本长度及生成顺序。每三轮尝试一次合并，整包模式关闭合并。两机制独立从 C₀ 搜索，共用训练、验证与测试清单。默认主终点使用留出集二值 reward 配对差，区间按工作簿簇重采样；弱模型 cell 可将 `primary_metric` 设为连续准确率（见 8.1）。缺失评分在二值终点下仅对缺失的一侧取极值，连续终点下只统计两臂都可评分的题。双账本分别保存在 search_cost.json 和 paired_report.json 的 secondary.cost。未知价格保留缺失。美元预算按返回费用检查，在未报价的端点无法执行；最后一个已派发评估的费用只能在完成后获知。
 
 从仓库根目录运行离线预览与脚本化验证：
 
@@ -79,6 +79,34 @@ uv run --locked python scripts/run_gepa_experiment.py --dataset datasets/mini-da
 uv run --locked python scripts/run_gepa_experiment.py --dataset datasets/mini-dataset --output results/gepa-smoke --smoke
 ```
 
-正式运行选用完整 Harbor 数据集与新的输出目录。各阶段共用该目录，依次选择 `--phase audit`、`search`、`evaluate` 和 `h3`，也可选择 `all` 在所有预设种子与两种机制完成搜索后再评测。审计同时保存固定错误、压缩和格式恢复夹具的 canary 结果，以及训练题真实请求的曝光记录。正式搜索的准入条件包括成功收集工作簿、基线通过与失败案例、常驻槽位和预定时机确有曝光。可在首次运行前配置 audit_tasks 调整样本量。反思器默认继承被试模型配置，跨 cell 固定反思器时显式设置 reflector.model_config。
+正式运行选用完整 Harbor 数据集与新的输出目录。各阶段共用该目录，依次选择 `--phase audit`、`search`、`evaluate` 和 `h3`，也可选择 `all` 在所有预设种子与两种机制完成搜索后再评测。审计同时保存固定错误、压缩和格式恢复夹具的 canary 结果，以及训练题真实请求的曝光记录。默认搜索准入条件包括成功收集工作簿、基线通过与失败案例、常驻槽位和预定时机确有曝光。可在首次运行前配置 audit_tasks 调整样本量。二值通过率为 0 的弱模型 cell 可在首次运行前把 `primary_metric` 设为 `modification_accuracy`，准入随之改为“连续分可测”，详见 8.1。反思器默认继承被试模型配置，跨 cell 固定反思器时显式设置 reflector.model_config。
 
 每个种子每种机制默认最多 8 次候选尝试、128 次搜索任务调用，另计 C₀ 活跃验证。调用余量为基础设施失败的一次重试预留空间。每个父子共享训练批次，已测候选和同一部署文本按内容复用。搜索中断后以相同输出目录和 `--resume` 恢复。已完整写出的 Harbor 批次可复用，缺少 summary.json 的部分批次需先按题恢复。配置快照仅持久化凭据引用。离线 smoke 使用脚本评分与反思，只验证工程路径。
+
+### 8.1 弱任务模型下的连续主终点修订（2026-12-05）
+
+**失败现象。** 本次 cell 的 task model 是本地 qwen3.5-4B（端口 8002），反思模型是 Featherless `deepseek-ai/DeepSeek-V4.1-Flash-1017`，数据集为完整 SpreadsheetBench-2。audit 阶段 A/B 两臂各评测 4 道训练题，二值 `reward` 全部为 0，只有连续准确率非零：
+
+| 臂 | 训练题 | reward | modification_accuracy | regression_accuracy |
+|---|---|---|---|---|
+| A | debugging-08-01 | 0 | 0.5133 | 1.0000 |
+| A | debugging-08-02 | 0 | 0.0000 | 0.0000 |
+| A | debugging-08-03 | 0 | 0.0000 | 0.9949 |
+| A | debugging-08-04 | 0 | 0.0000 | 0.9943 |
+| B | debugging-08-01 | 0 | 0.0600 | 0.9095 |
+| B | debugging-08-02 | 0 | 0.0000 | 0.0000 |
+| B | debugging-08-03 | 0 | 0.0000 | 0.9965 |
+| B | debugging-08-04 | 0 | 0.0000 | 1.0000 |
+
+为排除“只是抽到难题”，用同一 C₀、同一 agent/environment 快照额外评测了 3 道 Financial_Model 训练题（financial-model-17-01/02/03）和 3 道 Template 训练题（template-04-04/09-03/16-07），同样 0/6 通过；最高 modification_accuracy 为 0.0597。作为旁证，历史 qwen3.5-9B 在 100 道 Debugging 题上也是 0 通过。
+
+SpreadsheetBench-2 的二值 `reward` 要求所有目标单元格完全正确，4B 模型能做出部分修改，但达不到全对。于是出现“连续分可测、二值通过样例为 0”的基线：原准入条件 `{0.0, 1.0} <= {reward}` 恒为假，`--phase search/evaluate/h3` 会被直接拒绝。工程链路本身正常：五个槽位均在真实请求中曝光，工作簿可回收，verifier 可评分，固定 canary 也通过。
+
+**放宽措施。** 只做两项前置修订，均在首次搜索前写入运行目录的 `run_protocol.json`：
+
+- 准入改为“至少一道可测连续分 + 常驻槽位曝光 + 工作簿可回收”。`audit.json` 新增 `primary_metric` 与 `measurable_tasks`，`baseline_pass_and_fail` 保留为诊断字段但不再参与判定。准入从已缓存的 audit 样本重新推导，不重跑题目、不改写评分或曝光记录。`h3`/`all` 阶段仍分别检查 A、B 两臂。
+- 留出主终点由实验配置 `primary_metric` 选择，本次取 `modification_accuracy`。`paired()` 与 `interaction()` 按该指标计算逐题差值、胜负平、题簇 bootstrap 区间，统一乘 100 表示为百分点；`reward` 与 `regression_accuracy` 继续作为次要指标。二值终点下的 Manski 上下界不再适用，连续终点只统计两臂都可评分的题。
+
+搜索内部不变：父子门禁与 Pareto 排序仍是二值优先、`(modification_accuracy + regression_accuracy)/2` 次之。由于本 cell 二值恒为 0，实际排序由连续均值驱动。该修订只适用于弱模型先导 cell，默认 `configs/experiments/gepa_v1.yaml` 的二值协议不变。
+
+**解读限制。** `modification_accuracy` 是部分正确率，结论只能表述为“修改准确率变化”，不能声称“通过率提升”。不作答或乱答时 `regression_accuracy` 可能接近 1，需与修改准确率联合解读；不同 cell 之间也不宜直接比较连续分的绝对水平。本次运行的配置为 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`，产物在 `results/gepa-qwen4b-featherless-20261205/`。

@@ -41,6 +41,7 @@ def run(args):
     if previous and (str(dataset) != previous["dataset"] or args.smoke != previous["engineering_smoke"]):
         raise ValueError("Choose the dataset and smoke mode belonging to this output")
     cfg = previous["configuration"] if previous else yaml.safe_load(args.experiment_config.read_text())
+    primary_metric = cfg.get("primary_metric", "reward")
     split = (
         read(output / "split_manifest.json")
         if previous
@@ -164,17 +165,26 @@ def run(args):
             report[arm]["training_baseline"] = [asdict(r.score) for r in sample]
             report[arm]["observed_slots"] = sorted({k for r in sample for k in r.score.exposed_slots})
             report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
-            report[arm]["admitted"] = args.smoke or (
-                report[arm]["baseline_pass_and_fail"]
-                and {"system_role", "task_framing", "turn_state_reminder"}
-                <= set(report[arm]["observed_slots"])
-                and any((output / "audit" / arm).glob("**/artifacts/workbooks/**/*.xlsx"))
-            )
+        save(audit, report)
+    report = read(audit)
+    changed = False
+    for arm in profiles:
+        rows = report[arm].get("training_baseline", [])
+        changed |= report[arm].get("primary_metric") != primary_metric
+        report[arm]["primary_metric"] = primary_metric
+        report[arm]["measurable_tasks"] = sum(row.get(primary_metric) is not None for row in rows)
+        report[arm]["admitted"] = args.smoke or (
+            report[arm]["measurable_tasks"] > 0
+            and {"system_role", "task_framing", "turn_state_reminder"}
+            <= set(report[arm]["observed_slots"])
+            and any((output / "audit" / arm).glob("**/artifacts/workbooks/**/*.xlsx"))
+        )
+    if changed:
         save(audit, report)
     if args.phase == "audit":
         return {"audit": str(audit)}
     for arm in ("A", "B") if args.phase in {"h3", "all"} else ("A",):
-        if not read(audit)[arm]["admitted"]:
+        if not report[arm]["admitted"]:
             raise ValueError(f"Insufficient real baseline evidence for {arm}; see {audit}")
 
     def search(arm, root, seed):
@@ -244,14 +254,20 @@ def run(args):
         panel = split["h3_panel"]
         clusters = {t: split["tasks"][t]["cluster_id"] for t in test}
         a0, half, a1 = [measure("A", root, seed, d, test) for d in ("0", "half", "full")]
-        report = {d: paired(a0, arm, clusters, seed=seed) for d, arm in (("half", half), ("full", a1))}
+        report = {
+            d: paired(a0, arm, clusters, metric=primary_metric, seed=seed)
+            for d, arm in (("half", half), ("full", a1))
+        }
         save(root / "paired_report.json", report)
         effects[seed] = report["full"]["delta_pp"]
         if args.phase in {"all", "h3"}:
             b0, b1 = [measure("B", root, seed, d, panel) for d in ("0", "full")]
             save(
                 root / "interaction_report.json",
-                interaction(a0, a1, b0, b1, {t: clusters[t] for t in panel}, seed=seed),
+                interaction(
+                    a0, a1, b0, b1, {t: clusters[t] for t in panel},
+                    metric=primary_metric, seed=seed,
+                ),
             )
     if effects:
         valid = [e for e in effects.values() if e is not None]

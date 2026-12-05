@@ -53,6 +53,25 @@ def test_missing_scores_and_interaction():
     assert interaction(a, b, a, b, clusters, n_bootstrap=100)["interaction"]["cluster_ci_pp"] == [0, 0]
 
 
+def test_continuous_primary_metric():
+    def arm(vals):
+        return {
+            str(i): EvalScore(str(i), "completed", 0.0, modification_accuracy=v)
+            for i, v in enumerate(vals)
+        }
+
+    clusters = {"0": "a", "1": "b", "2": "b"}
+    a, b = arm([0.1, 0.2, None]), arm([0.3, 0.2, 0.5])
+    report = paired(a, b, clusters, metric="modification_accuracy", n_bootstrap=100)
+    assert report["primary_metric"] == "modification_accuracy"
+    assert report["pairs"] == 2 and report["delta_pp"] == pytest.approx(10)
+    assert report["manski_pp"] is None
+    assert report["control"]["primary_mean"] == pytest.approx(0.15)
+    assert interaction(
+        a, b, a, b, clusters, metric="modification_accuracy", n_bootstrap=100
+    )["interaction"]["pairs"] == 2
+
+
 def test_partial_exposure_and_literal_rendering():
     from jinja2 import Template
 
