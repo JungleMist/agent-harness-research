@@ -42,34 +42,22 @@ def test_actual_harness_parity(tmp_path, profile, trigger):
     ]
 
 
-def test_missing_scores_and_interaction():
-    def arm(vals):
-        return {str(i): EvalScore(str(i), "completed", v) for i, v in enumerate(vals)}
-
-    clusters = {"0": "a", "1": "b", "2": "b"}
-    a, b = arm([0, 1, 1]), arm([1, 1, None])
+def test_paired_binary_first_and_infrastructure_exclusion():
+    clusters = {k: k for k in ("win", "tie", "infra")}
+    a = {k: EvalScore(k, "completed", 0, 0, 1) for k in clusters}
+    b = {
+        "win": EvalScore("win", "completed", 1, 0, 0),
+        "tie": EvalScore("tie", "completed", 0, 0.4, 1),
+        "infra": EvalScore("infra", "error", 1, 1, 1),
+    }
     report = paired(a, b, clusters, n_bootstrap=100)
-    assert report["delta_pp"] == 50 and report["manski_pp"] == pytest.approx([0, 100 / 3])
-    assert interaction(a, b, a, b, clusters, n_bootstrap=100)["interaction"]["cluster_ci_pp"] == [0, 0]
-
-
-def test_continuous_primary_metric():
-    def arm(vals):
-        return {
-            str(i): EvalScore(str(i), "completed", 0.0, modification_accuracy=v)
-            for i, v in enumerate(vals)
-        }
-
-    clusters = {"0": "a", "1": "b", "2": "b"}
-    a, b = arm([0.1, 0.2, None]), arm([0.3, 0.2, 0.5])
-    report = paired(a, b, clusters, metric="modification_accuracy", n_bootstrap=100)
-    assert report["primary_metric"] == "modification_accuracy"
-    assert report["pairs"] == 2 and report["delta_pp"] == pytest.approx(10)
-    assert report["manski_pp"] is None
-    assert report["control"]["primary_mean"] == pytest.approx(0.15)
-    assert interaction(
-        a, b, a, b, clusters, metric="modification_accuracy", n_bootstrap=100
-    )["interaction"]["pairs"] == 2
+    assert report["pairs"] == 2 and report["delta_pp"] == 50
+    assert report["wins"] == 2
+    assert report["accuracy_mean"]["delta_pp"] == pytest.approx(-15)
+    assert report["treatment"]["excluded_tasks"] == ["infra"]
+    h3 = interaction(a, b, a, b, clusters, n_bootstrap=100)
+    assert h3["interaction"]["cluster_ci_pp"] == [0, 0]
+    assert h3["accuracy_mean"]["interaction"]["pairs"] == 2
 
 
 def test_partial_exposure_and_literal_rendering():
@@ -108,3 +96,29 @@ def test_seed_override_and_candidate_protocol(tmp_path):
     assert config["extensions"][0]["slots"] == dict(c.slots)
     assert resolve_sampling_config({"seed": 0})["seed"] == 0
     assert "seed" not in resolve_sampling_config({})
+
+
+def test_real_baseline_missing_workbook_without_reminder(tmp_path):
+    import json
+    from dataclasses import replace
+    from agent_research.optimizations.gepa_context.audit import baseline_admission
+    from agent_research.optimizations.gepa_context.runner import summary_record
+    from gepa.types import SLOT_NAMES
+
+    task = "debugging-01-02"
+    trial = tmp_path / "tasks" / task / "jobs/job/trial"
+    for directory in ("agent", "verifier"):
+        (trial / directory).mkdir(parents=True)
+    slots = {s: {"exposed": s in {"system_role", "task_framing"}} for s in SLOT_NAMES}
+    native = {
+        "messages": [{"role": "assistant", "content": "Done"}],
+        "info": {"exit_status": "Submitted", "gepa_context": {"exposure_log": [{"slots": slots}]}},
+    }
+    (trial / "agent/mini.trajectory.json").write_text(json.dumps(native))
+    (trial / "verifier/result.json").write_text(json.dumps({"missing_output": True}))
+    item = dict(task=task, status="completed", rewards={"reward": 0}, metrics={})
+    score = summary_record(ROOT / "datasets/mini-dataset", tmp_path, item, "Debugging").score
+    assert score.delivery == "missing" and score.search_key == (0, 0)
+    assert baseline_admission([score]) == dict(measurable_tasks=1, reminder_exposed_tasks=0, admitted=True)
+    assert not baseline_admission([replace(score, status="error")])["admitted"]
+    assert not baseline_admission([replace(score, model_responded=False)])["admitted"]

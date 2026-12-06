@@ -21,6 +21,7 @@ class ReflectiveMutator:
         def exposed(records):
             return sorted({k for r in records for k in r.score.exposed_slots if k in SLOT_NAMES})
 
+        rollouts = [r for r in rollouts if r.score.search_key is not None]
         selected = exposed(rollouts)
         if not selected:
             return None
@@ -33,7 +34,9 @@ class ReflectiveMutator:
         for r in rollouts:
             item = dict(category=r.category, exit_status=r.exit_status, score=r.score.search_key)
             if self.feedback == "trajectory":
-                item.update(instruction=r.instruction, actions=r.actions, errors=r.errors)
+                item.update(
+                    delivery=r.score.delivery, instruction=r.instruction, actions=r.actions, errors=r.errors
+                )
             feedback.append(item)
         request = dict(
             instruction="Improve the instruction text. Return only a JSON object with these slot keys.",

@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from agent_research.common.config import compose_config, extension_options
 from agent_research.common.paths import ROOT
 from agent_research.optimizations.gepa_context.analysis import interaction, paired
-from agent_research.optimizations.gepa_context.audit import run_canary_check
+from agent_research.optimizations.gepa_context.audit import baseline_admission, run_canary_check
 from agent_research.optimizations.gepa_context.manifest import GepaContextConfig
 from agent_research.optimizations.gepa_context.runner import (
     HarborGepaEvaluator,
@@ -41,7 +41,9 @@ def run(args):
     if previous and (str(dataset) != previous["dataset"] or args.smoke != previous["engineering_smoke"]):
         raise ValueError("Choose the dataset and smoke mode belonging to this output")
     cfg = previous["configuration"] if previous else yaml.safe_load(args.experiment_config.read_text())
-    primary_metric = cfg.get("primary_metric", "reward")
+    policy = ["reward", "mean(modification_accuracy,regression_accuracy)"]
+    if previous and previous.get("score_order") != policy and any(output.glob("seed_*/**/search/*")):
+        raise ValueError("Existing search used an earlier scoring protocol; use a new output directory")
     split = (
         read(output / "split_manifest.json")
         if previous
@@ -82,6 +84,7 @@ def run(args):
         dataset=str(dataset),
         engineering_smoke=args.smoke,
         configuration=cfg,
+        score_order=policy,
         environment_source=environment_source,
         sources={k: s for k, (_, s) in resolved.items()},
         split_sha256=digest(split),
@@ -148,7 +151,7 @@ def run(args):
         )
 
     audit = output / "audit.json"
-    if not audit.exists():
+    if not audit.exists() or previous and previous.get("score_order") != policy:
         report = {}
         for arm in profiles:
             config = resolved[arm][0]
@@ -167,20 +170,13 @@ def run(args):
             report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
         save(audit, report)
     report = read(audit)
-    changed = False
     for arm in profiles:
-        rows = report[arm].get("training_baseline", [])
-        changed |= report[arm].get("primary_metric") != primary_metric
-        report[arm]["primary_metric"] = primary_metric
-        report[arm]["measurable_tasks"] = sum(row.get(primary_metric) is not None for row in rows)
-        report[arm]["admitted"] = args.smoke or (
-            report[arm]["measurable_tasks"] > 0
-            and {"system_role", "task_framing", "turn_state_reminder"}
-            <= set(report[arm]["observed_slots"])
-            and any((output / "audit" / arm).glob("**/artifacts/workbooks/**/*.xlsx"))
-        )
-    if changed:
-        save(audit, report)
+        rows = [EvalScore(**row) for row in report[arm]["training_baseline"]]
+        report[arm].update(baseline_admission(rows, smoke=args.smoke))
+    save(audit, report)
+    if previous and previous.get("score_order") != policy:
+        protocol["score_order"] = policy
+        save(protocol_path, protocol)
     if args.phase == "audit":
         return {"audit": str(audit)}
     for arm in ("A", "B") if args.phase in {"h3", "all"} else ("A",):
@@ -240,6 +236,7 @@ def run(args):
         return {t: EvalScore(**r) for t, r in read(path).items()}
 
     effects = {}
+    accuracy_effects = {}
     for seed in seeds:
         root = output / f"seed_{seed}"
         for arm in ("A", "B"):
@@ -254,26 +251,32 @@ def run(args):
         panel = split["h3_panel"]
         clusters = {t: split["tasks"][t]["cluster_id"] for t in test}
         a0, half, a1 = [measure("A", root, seed, d, test) for d in ("0", "half", "full")]
-        report = {
-            d: paired(a0, arm, clusters, metric=primary_metric, seed=seed)
-            for d, arm in (("half", half), ("full", a1))
-        }
+        report = {d: paired(a0, arm, clusters, seed=seed) for d, arm in (("half", half), ("full", a1))}
         save(root / "paired_report.json", report)
         effects[seed] = report["full"]["delta_pp"]
+        accuracy_effects[seed] = report["full"]["accuracy_mean"]["delta_pp"]
         if args.phase in {"all", "h3"}:
             b0, b1 = [measure("B", root, seed, d, panel) for d in ("0", "full")]
             save(
                 root / "interaction_report.json",
                 interaction(
-                    a0, a1, b0, b1, {t: clusters[t] for t in panel},
-                    metric=primary_metric, seed=seed,
+                    a0,
+                    a1,
+                    b0,
+                    b1,
+                    {t: clusters[t] for t in panel},
+                    seed=seed,
                 ),
             )
     if effects:
         valid = [e for e in effects.values() if e is not None]
         save(
             output / "seed_effects.json",
-            dict(delta_pp=effects, range_pp=[min(valid), max(valid)] if valid else None),
+            dict(
+                delta_pp=effects,
+                accuracy_mean_delta_pp=accuracy_effects,
+                range_pp=[min(valid), max(valid)] if valid else None,
+            ),
         )
     return dict(output=str(output), phase=args.phase, engineering_smoke=args.smoke)
 

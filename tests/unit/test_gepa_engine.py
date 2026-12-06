@@ -37,7 +37,7 @@ def test_validation():
 
 def test_mutation_feedback_and_retry():
     row = TaskRollout(
-        EvalScore("t", "completed", 0, exposed_slots=["format_recovery"]),
+        EvalScore("t", "completed", 0, 0, 0, exposed_slots=["format_recovery"]),
         instruction="private fixture detail",
     )
     prompts = []
@@ -77,7 +77,7 @@ def test_budget_cache_and_resume(tmp_path):
         def evaluate(self, c, tasks, *, stage, seed):
             self.calls.extend((t, c.sha256) for t in tasks)
             return [
-                TaskRollout(EvalScore(t, "completed", int(c != C0), exposed_slots=["system_role"]))
+                TaskRollout(EvalScore(t, "completed", int(c != C0), 0, 0, exposed_slots=["system_role"]))
                 for t in tasks
             ]
 
@@ -103,7 +103,9 @@ def test_resume_reuses_a_proposal_after_interrupted_validation(tmp_path):
                 raise OSError("interrupted")
             return [
                 TaskRollout(
-                    EvalScore(t, "completed", float(c.origin == "mutation"), exposed_slots=("system_role",))
+                    EvalScore(
+                        t, "completed", float(c.origin == "mutation"), 0, 0, exposed_slots=("system_role",)
+                    )
                 )
                 for t in tasks
             ]
@@ -128,3 +130,42 @@ def test_resume_reuses_a_proposal_after_interrupted_validation(tmp_path):
         engine.run(C0, ["t"], ["v"])
     assert engine.run(C0, ["t"], ["v"], resume=True).origin == "mutation"
     assert len(prompts) == 1
+
+
+def test_validation_ranking_uses_shared_scored_tasks():
+    archive = ParetoArchive()
+    child = Candidate("child", dict(C0.slots, system_role="new"))
+    archive.add(C0, [EvalScore("x", "completed", 0, 0, 0), EvalScore("y", "completed", 1, 1, 1)])
+    assert archive.add(child, [EvalScore("x", "completed", 0, 1, 0), EvalScore("y", "error", None)])
+    assert archive.best() == child and archive.frontier() == ["child"]
+    assert not archive.add(C0, [EvalScore("x", "error", None)])
+
+
+def test_train_gate_and_reflection_exclude_infrastructure(tmp_path):
+    class Evaluator:
+        def evaluate(self, candidate, tasks, *, stage, seed):
+            rows = []
+            for task in tasks:
+                failed = task == "infra" or task == "unpaired" and candidate == C0
+                # A child-only success must not improve the paired gate.
+                score = EvalScore(
+                    task,
+                    "error" if failed else "completed",
+                    int(task == "unpaired"),
+                    0,
+                    0,
+                    exposed_slots=["system_role"],
+                )
+                rows.append(TaskRollout(score, instruction=task))
+            return rows
+
+    def reflect(prompt):
+        assert [r["instruction"] for r in json.loads(prompt)["feedback"]] == ["scored"]
+        return '{"system_role":"rewritten"}'
+
+    engine = GepaEngine(
+        Evaluator(), ReflectiveMutator(reflect), tmp_path, seed=1, max_candidates=1, config_sha256="cfg"
+    )
+    assert engine.run(C0, ["scored", "infra", "unpaired"], ["validation"]) == C0
+    event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
+    assert (event["status"], event["scored_pairs"]) == ("gate_rejected", 1)

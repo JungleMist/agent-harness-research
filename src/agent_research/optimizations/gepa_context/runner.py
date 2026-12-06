@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-from dataclasses import replace
 
 from gepa.engine import read, save
 from gepa.types import SLOT_NAMES, Candidate, EvalScore, TaskRollout, digest
@@ -119,6 +118,30 @@ def summary_record(dataset, output, item, category):
     exposed = tuple(k for k in SLOT_NAMES if any(row["slots"][k]["exposed"] for row in log))
     metrics = item["metrics"]
     rewards = (item["rewards"] or {}) if item["status"] == "completed" else {}
+    verdict = _trace(list(trial_path.glob("jobs/*/*/verifier/result.json")))
+    delivery = "unknown"
+    if item["status"] == "completed":
+        if verdict.get("missing_output"):
+            delivery = "missing"
+        elif verdict.get("invalid_output"):
+            delivery = "invalid"
+        elif verdict.get("missing_output") is False:
+            delivery = "delivered"
+        elif item.get("model_failure") == "RepeatedFormatError":
+            # Harbor can record this model exit without running the verifier.
+            folders = list(trial_path.glob("jobs/*/*/artifacts/workbooks"))
+            if len(folders) == 1 and not any(folders[0].rglob("*.xlsx")):
+                delivery = "missing"
+    if delivery == "delivered":
+        rewards = dict(rewards)
+        for metric in ("modification_accuracy", "regression_accuracy"):
+            if metric not in rewards and metric in verdict:
+                rewards[metric] = verdict[metric]
+    if delivery in {"missing", "invalid"}:
+        rewards = dict(reward=0.0, modification_accuracy=0.0, regression_accuracy=0.0)
+    trial_result = _trace(list(trial_path.glob("jobs/*/*/result.json")))
+    metadata = (trial_result.get("agent_result") or {}).get("metadata") or {}
+    exit_status = info.get("exit_status") or metadata.get("exit_status") or item.get("model_failure") or ""
     score = EvalScore(
         task,
         item["status"],
@@ -131,6 +154,10 @@ def summary_record(dataset, output, item, category):
         metrics.get("elapsed_seconds"),
         info.get("model_stats", {}).get("instance_cost") if info.get("cost_estimate_available") else None,
         exposed,
+        delivery=delivery,
+        exit_status=exit_status,
+        model_responded=any(m.get("role") == "assistant" for m in native.get("messages", []))
+        or any(step.get("source") == "agent" for step in atif.get("steps", [])),
         exposure_measured=bool(log),
         truncated=(
             bool(context.get("observation_truncation"))
@@ -178,14 +205,14 @@ def summary_record(dataset, output, item, category):
         (dataset / task / "instruction.md").read_text(),
         tuple(actions),
         tuple(errors),
-        info.get("exit_status", ""),
+        exit_status,
     )
 
 
 class HarborGepaEvaluator:
     def __init__(self, dataset, output, manifest, agent, model, workers, smoke, environment=None):
         self.environment = environment
-        self.max_attempts_per_task = 1 if smoke else 2
+        self.max_attempts_per_task = 1
         self.dataset, self.output, self.manifest = dataset, output, manifest
         self.agent, self.model, self.workers, self.smoke = agent, model, workers, smoke
 
@@ -222,50 +249,26 @@ class HarborGepaEvaluator:
             return results
         from agent_research.benchmarks.harbor_dataset import run_dataset
 
-        def run(ids, path):
-            if (path / "summary.json").is_file():
-                summary = read(path / "summary.json")
-            elif path.exists():
-                raise ValueError(f"Partial Harbor batch requires task-level recovery: {path}")
-            else:
-                summary = asyncio.run(
-                    run_dataset(
-                        self.dataset,
-                        path,
-                        agent_config=self.agent,
-                        model_config=self.model,
-                        environment_config=self.environment,
-                        workers=self.workers,
-                        task_names=list(ids),
-                        gepa_candidate=dest / "candidate.json",
-                        eval_seed=seed,
-                    )
+        path = dest / "batch"
+        if (path / "summary.json").is_file():
+            summary = read(path / "summary.json")
+        elif path.exists():
+            raise ValueError(f"Partial Harbor batch requires task-level recovery: {path}")
+        else:
+            summary = asyncio.run(
+                run_dataset(
+                    self.dataset,
+                    path,
+                    agent_config=self.agent,
+                    model_config=self.model,
+                    environment_config=self.environment,
+                    workers=self.workers,
+                    task_names=list(task_ids),
+                    gepa_candidate=dest / "candidate.json",
+                    eval_seed=seed,
                 )
-            return [
-                summary_record(self.dataset, path, row, self.manifest["tasks"][row["task"]]["category"])
-                for row in summary["tasks"]
-            ]
-
-        results = run(task_ids, dest / "batch")
-        for i, r in enumerate(results):
-            # run_dataset marks gradable model exits completed. A verifier failure
-            # remains infrastructure even when the agent previously hit its time limit.
-            if r.score.status == "error":
-                (second,) = run([r.score.task_id], dest / "retry_tasks" / r.score.task_id)
-
-                def total(k):
-                    a, b = getattr(r.score, k), getattr(second.score, k)
-                    return a + b if a is not None and b is not None else None
-
-                results[i] = replace(
-                    second,
-                    score=replace(
-                        second.score,
-                        attempt_count=2,
-                        **{
-                            k: total(k)
-                            for k in ("steps", "input_tokens", "output_tokens", "cost", "wall_seconds")
-                        },
-                    ),
-                )
-        return results
+            )
+        return [
+            summary_record(self.dataset, path, row, self.manifest["tasks"][row["task"]]["category"])
+            for row in summary["tasks"]
+        ]

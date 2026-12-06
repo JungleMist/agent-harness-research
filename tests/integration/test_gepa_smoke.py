@@ -28,7 +28,7 @@ def test_cli_phases(tmp_path):
     assert list(output.rglob("candidate.json")) == paths
 
 
-def test_harbor_bridge_retries_only_infrastructure(tmp_path, monkeypatch):
+def test_harbor_bridge_excludes_infrastructure_without_retry(tmp_path, monkeypatch):
     from agent_research.benchmarks import harbor_dataset
     from agent_research.optimizations.gepa_context.manifest import SEED
     from agent_research.optimizations.gepa_context.runner import HarborGepaEvaluator
@@ -55,5 +55,6 @@ def test_harbor_bridge_retries_only_infrastructure(tmp_path, monkeypatch):
     manifest = {"tasks": {t: {"category": "Template"} for t in tasks}}
     evaluator = HarborGepaEvaluator(ROOT / "datasets/mini-dataset", tmp_path, manifest, None, None, 1, False)
     rows = evaluator.evaluate(Candidate("c0", SEED), tasks, stage="train", seed=42)
-    assert calls == [tasks, [tasks[0]]]
-    assert [r.score.attempt_count for r in rows] == [2, 1]
+    assert calls == [tasks]
+    assert rows[0].score.search_key is None
+    assert [r.score.attempt_count for r in rows] == [1, 1]

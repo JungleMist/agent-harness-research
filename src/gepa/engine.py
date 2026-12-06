@@ -58,7 +58,6 @@ class EvalCache:
                 raise BudgetReached
             self.check_cost()
             while missing:
-                # Reserve one possible infrastructure retry before dispatching a real task.
                 capacity = (self.limit - self.calls) // getattr(self.evaluator, "max_attempts_per_task", 1)
                 if capacity < 1:
                     raise BudgetReached
@@ -114,7 +113,8 @@ class GepaEngine:
         state = read(state_path) if state_path.exists() else {"rounds": [], "accepted": [initial.record()]}
         for record in state["accepted"]:
             c = Candidate.load(record)
-            archive.add(c, [r.score for r in cache.evaluate(c, val, "validation")])
+            if not archive.add(c, [r.score for r in cache.evaluate(c, val, "validation")]):
+                raise ValueError("No shared scored validation tasks")
         path = self.root / "checkpoints"
         save(path / "dose_0.json", initial.record())
         tried = {r.get("child", {}).get("sha256") for r in state["rounds"]} | {initial.sha256}
@@ -150,15 +150,22 @@ class GepaEngine:
                 else:
                     tried.add(child.sha256)
 
-                    def gate(c):
-                        return aggregate([r.score for r in cache.evaluate(c, batch, "train")])
-
-                    parents = [gate(archive.pool[p]) for p in child.parent_ids]
-                    if gate(child) > max(parents):
+                    candidates = [archive.pool[p] for p in child.parent_ids] + [child]
+                    rows = [cache.evaluate(c, batch, "train") for c in candidates]
+                    paired = [
+                        group
+                        for group in zip(*rows, strict=True)
+                        if all(r.score.search_key is not None for r in group)
+                    ]
+                    ranks = [aggregate(r.score for r in group) for group in zip(*paired)]
+                    event["scored_pairs"] = len(paired)
+                    if ranks and ranks[-1] > max(ranks[:-1]):
                         scores = cache.evaluate(child, val, "validation")
-                        archive.add(child, [r.score for r in scores])
-                        state["accepted"].append(child.record())
-                        event["status"] = "accepted"
+                        if archive.add(child, [r.score for r in scores]):
+                            state["accepted"].append(child.record())
+                            event["status"] = "accepted"
+                        else:
+                            event["status"] = "no_shared_validation_scores"
                     else:
                         event["status"] = "gate_rejected"
             except BudgetReached:

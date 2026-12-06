@@ -12,10 +12,17 @@ class ParetoArchive:
 
     def add(self, candidate, scores):
         row = {s.task_id: s for s in scores}
-        if not row or self.rows and row.keys() != next(iter(self.rows.values())).keys():
-            raise ValueError("Validation tasks must match")
+        common = {t for t, s in row.items() if s.search_key is not None}
+        if self.rows:
+            common &= next(iter(self.rows.values())).keys()
+        if not common:
+            return False
+        for existing in self.rows.values():
+            for task in existing.keys() - common:
+                del existing[task]
         self.pool[candidate.id] = candidate
-        self.rows[candidate.id] = row
+        self.rows[candidate.id] = {t: s for t, s in row.items() if t in common}
+        return True
 
     def dominates(self, a, b):
         comparisons = [(s.search_key, self.rows[b][t].search_key) for t, s in self.rows[a].items()]

@@ -84,15 +84,21 @@ class EvalScore:
     compacted: bool | None = None
     exposure_measured: bool = True
 
+    delivery: str = "unknown"
+    exit_status: str = ""
+    model_responded: bool = False
+
     @property
     def continuous_tiebreaker(self):
         if self.modification_accuracy is None or self.regression_accuracy is None:
-            return float(self.reward or 0)
+            return None
         return (self.modification_accuracy + self.regression_accuracy) / 2
 
     @property
     def search_key(self):
-        return (-1.0, -1.0) if self.reward is None else (self.reward, self.continuous_tiebreaker)
+        if self.status != "completed" or self.reward is None or self.continuous_tiebreaker is None:
+            return None
+        return self.reward, self.continuous_tiebreaker
 
 
 @dataclass(frozen=True)

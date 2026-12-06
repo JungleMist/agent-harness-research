@@ -95,3 +95,19 @@ def run_canary_check(prompts, trigger, slots=None):
             raise ValueError(f"Canary {slot}: expected {expected}, observed {actual}")
         result[slot] = actual
     return {"changed_calls": result, "exposure_log": baseline}
+
+
+def baseline_admission(scores, *, smoke=False):
+    eligible = [score for score in scores if score.search_key is not None]
+    return dict(
+        measurable_tasks=len(eligible),
+        reminder_exposed_tasks=sum("turn_state_reminder" in s.exposed_slots for s in eligible),
+        admitted=smoke
+        or any(
+            s.model_responded
+            and s.exit_status
+            and s.delivery != "unknown"
+            and {"system_role", "task_framing"} <= set(s.exposed_slots)
+            for s in eligible
+        ),
+    )

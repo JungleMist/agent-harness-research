@@ -23,21 +23,27 @@ def interval(values, clusters, n, seed):
     return [draws[round((n - 1) * p)] for p in (0.025, 0.975)]
 
 
-def paired(control, treatment, clusters, *, metric="reward", n_bootstrap=10000, seed=42):
-    if metric not in {"reward", "modification_accuracy", "regression_accuracy"}:
-        raise ValueError("Unsupported primary metric")
-    tasks = set(clusters)
-    if set(control) != tasks or set(treatment) != tasks or not tasks:
+def effect(values, clusters, n, seed):
+    return dict(
+        delta_pp=mean(values.values()) if values else None,
+        cluster_ci_pp=interval(values, clusters, n, seed),
+        pairs=len(values),
+    )
+
+
+def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
+    if set(control) != set(clusters) or set(treatment) != set(clusters):
         raise ValueError("Expected a record for every dispatched task in both arms")
-    differences, lower, upper = {}, [], []
-    for t in sorted(tasks):
-        a, b = getattr(control[t], metric), getattr(treatment[t], metric)
-        if a is not None and b is not None:
-            differences[t] = 100 * (b - a)
-        if metric != "reward":
-            continue
-        lower.append(100 * ((0 if b is None else b) - (1 if a is None else a)))
-        upper.append(100 * ((1 if b is None else b) - (0 if a is None else a)))
+    tasks = sorted(
+        t for t in clusters if control[t].search_key is not None and treatment[t].search_key is not None
+    )
+
+    def differences(key):
+        return {t: 100 * (getattr(treatment[t], key) - getattr(control[t], key)) for t in tasks}
+
+    primary = differences("reward")
+    continuous = differences("continuous_tiebreaker")
+    comparisons = [(treatment[t].search_key, control[t].search_key) for t in tasks]
     secondary = {}
     for key in (
         "modification_accuracy",
@@ -53,9 +59,9 @@ def paired(control, treatment, clusters, *, metric="reward", n_bootstrap=10000, 
     ):
 
         def get(score):
-            if key in SLOT_NAMES and not score.exposure_measured:
-                return None
-            return (key in score.exposed_slots) if key in SLOT_NAMES else getattr(score, key)
+            if key in SLOT_NAMES:
+                return key in score.exposed_slots if score.exposure_measured else None
+            return getattr(score, key)
 
         ds = [
             get(treatment[t]) - get(control[t])
@@ -65,44 +71,52 @@ def paired(control, treatment, clusters, *, metric="reward", n_bootstrap=10000, 
         secondary[key] = {"delta": mean(ds) if ds else None, "pairs": len(ds)}
 
     def arm(scores):
-        vals = [s.reward for s in scores.values() if s.reward is not None]
-        chosen = [getattr(s, metric) for s in scores.values() if getattr(s, metric) is not None]
-        return {
-            "pass_rate": mean(vals) if vals else None,
-            "scoring_coverage": len(vals) / len(tasks),
-            "primary_mean": mean(chosen) if chosen else None,
-        }
+        return dict(
+            delivery_counts={
+                outcome: sum(scores[t].delivery == outcome for t in tasks)
+                for outcome in ("delivered", "missing", "invalid", "unknown")
+            },
+            submitted=sum(scores[t].exit_status == "Submitted" for t in tasks),
+            scoring_coverage=sum(s.search_key is not None for s in scores.values()) / len(scores)
+            if scores
+            else None,
+            pass_rate=mean(scores[t].reward for t in tasks) if tasks else None,
+            mean_accuracy=mean(scores[t].continuous_tiebreaker for t in tasks) if tasks else None,
+            excluded_tasks=[t for t in sorted(scores) if scores[t].search_key is None],
+        )
 
     return dict(
-        primary_metric=metric,
+        primary_metric="reward",
         control=arm(control),
         treatment=arm(treatment),
-        pairs=len(differences),
-        dispatched=len(tasks),
-        task_delta_pp=differences,
-        delta_pp=mean(differences.values()) if differences else None,
-        wins=sum(v > 0 for v in differences.values()),
-        losses=sum(v < 0 for v in differences.values()),
-        ties=sum(v == 0 for v in differences.values()),
-        manski_pp=[mean(lower), mean(upper)] if metric == "reward" else None,
-        cluster_ci_pp=interval(differences, clusters, n_bootstrap, seed),
+        dispatched=len(clusters),
+        task_delta_pp=primary,
+        **effect(primary, clusters, n_bootstrap, seed),
+        accuracy_mean=effect(continuous, clusters, n_bootstrap, seed),
+        wins=sum(b > a for b, a in comparisons),
+        losses=sum(b < a for b, a in comparisons),
+        ties=sum(b == a for b, a in comparisons),
         secondary=secondary,
     )
 
 
-def interaction(a0, a1, b0, b1, clusters, *, metric="reward", n_bootstrap=10000, seed=42):
-    rows = {}
-    for t in sorted(clusters):
-        a, x, b, y = [getattr(arm[t], metric) for arm in (a0, a1, b0, b1)]
-        if None not in (a, x, b, y):
+def interaction(a0, a1, b0, b1, clusters, *, n_bootstrap=10000, seed=42):
+    arms = (a0, a1, b0, b1)
+    tasks = sorted(t for t in clusters if all(arm[t].search_key is not None for arm in arms))
+
+    def estimates(metric):
+        rows = {}
+        for t in tasks:
+            a, x, b, y = [getattr(arm[t], metric) for arm in arms]
             rows[t] = (100 * (x - a), 100 * (b - a), 100 * ((y - b) - (x - a)))
-    result = {}
-    for i, key in enumerate(("a_search", "baseline_timing", "interaction")):
-        values = {t: r[i] for t, r in rows.items()}
-        result[key] = dict(
-            delta_pp=mean(values.values()) if values else None,
-            cluster_ci_pp=interval(values, clusters, n_bootstrap, seed),
-            pairs=len(rows),
-        )
-    result["primary_metric"] = metric
-    return result
+        return {
+            key: effect({t: row[i] for t, row in rows.items()}, clusters, n_bootstrap, seed)
+            for i, key in enumerate(("a_search", "baseline_timing", "interaction"))
+        }
+
+    return dict(
+        **estimates("reward"),
+        accuracy_mean=estimates("continuous_tiebreaker"),
+        primary_metric="reward",
+        dispatched=len(clusters),
+    )
