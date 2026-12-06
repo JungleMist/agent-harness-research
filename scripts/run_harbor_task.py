@@ -101,7 +101,7 @@ async def run(task: Path, output: Path | None, model: str, steps: int | None, wa
                   "engineering_smoke": smoke, "agent_config_sha256": sha256(config_path),
                   "run_status": "running",
                   "harness_source_sha256": {path: sha256(ROOT / path) for path in GENERIC_SOURCES + composition_sources(config)},
-                  "versions": {name: importlib.metadata.version(name) for name in ("harbor", "mini-swe-agent", "litellm")}
+                  "versions": {name: importlib.metadata.version(name) for name in ("harbor", "mini-swe-agent", "sweagent", "litellm")}
                               | {manifest.name: manifest.version}}
         (output / "run_protocol.json").write_text(json.dumps(record, indent=2) + "\n")
         try:

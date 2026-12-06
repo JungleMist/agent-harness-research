@@ -1050,3 +1050,12 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 
 运行入口为 `scripts/run_gepa_experiment.py`，配置为 `configs/experiments/gepa_v1.yaml`。五槽提示支持 mini 与 micro，搜索、曝光审计、工作簿成组切分、留出评测和时机交互实验的命令与产物见 [GEPA 实施修订](docs/architecture/gepa_context_optimization.md#8-2026-12-05-实施修订与运行方式)。本地可用 mini-dataset 运行 dry-run 与离线 smoke。
 弱任务模型 cell 见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`：task model 为本地 qwen3.5-4B（8002），反思模型为 Featherless `deepseek-ai/DeepSeek-V4.1-Flash-1017`。qwen3.5-4B 在 SpreadsheetBench-2 上二值 reward 为 0（audit 0/4，补测 Financial/Template 0/6），当前统一使用二值 reward 优先、修改与回归准确率均值次之的评分顺序。真实基线允许零交付，见设计文档第 8.2 节。
+
+## 2026-12-06：官方 SpreadsheetBench-2 `swe_agent` harness 接入
+
+将官方 `RUCKBReasoning/SpreadsheetBench-2`（`main` 分支 commit `3f71185636520f659f1edf303bd1b4d5451bb46b`，`SWE-agent/` 子目录）原样引入至 `third_party/swe-agent/`（`sweagent==1.1.0`、`swe-rex==1.4.0`、MIT 许可），并生成完整 190 文件校验清单 `third_party/swe-agent.provenance.json`；不含个人 fork 压缩扩展，现有 `harbor==0.25.0`、`mini-swe-agent==2.4.6`、`litellm==1.99.0` 等依赖版本保持不变。
+
+- **模块与注册**：`src/agent_research/agents/swe_agent/`（`__init__.py`、`manifest.py`、`runtime.py`、`model.py`、`agent.py`、`trajectory.py`、`adapter.py`）独立实现 `swe_agent` harness，与 `mini_swe`、`micro` 及中性池保持双向导入隔离；通过 `agents/registry.py` 注册并接入共享 Harbor agent `ResearchSweAgent`（`atif.agent.name == "swe-agent"`）。
+- **持久化 Bash 会话与全局策略**：`ExecutorDeployment` / `PersistentBashRuntime` 在本地（PTY `/bin/bash --norc --noprofile`）与 Harbor 容器（`/tmp/swe-session-<uuid>/` 守护进程 + Unix socket / 原子文件 IPC 回退）中跨步保持 `cd`、`export`、shell 变量、`$PATH` 与 `/root/state.json`，并在非 root 环境自动将 `/root` 重定向到 `<session_dir>/root`；所有会话命令统一经由 `common/execution.py` 执行，满足连续 3 次命令超时触发 `TimeExceeded`（保留第 3 次超时 observation）与零退出提交协议。
+- **扩展与双轨轨迹**：`ResearchSweModel` / `SmokeSweModel` 委托 `common/llm.py:ChatTransport` 处理重试、deadline、采样、`thinking` 与 `max_output_tokens` 上限，不序列化明文密钥；`ResearchSweDefaultAgent` 实现 `Ledger` 共享预算并支持 `context_management`、`gepa_context` 与 RSI `apply_state`；`trajectory.py` 同时写出原生 `.traj`（如 `swe-agent.traj`）与标准 OpenAI-chat `swe-agent.trajectory.json`（`swe-agent-chat-1`），并由 `ResearchSweAgent` 导出 `metrics.json` 与 observation 增强的 ATIF `trajectory.json`。
+- **配置文件**：新增 `configs/agents/{swe_agent_harbor,swe_agent,swe_agent_ssb,swe_agent_ssb_compact}.yaml`，说明与 `spreadsheetbench_swe.yaml`（`mini_swe`）对比见 [SWE-agent 基线说明](docs/baselines/swe_agent.md)。

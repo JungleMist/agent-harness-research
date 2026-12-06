@@ -38,7 +38,7 @@ Real inference: copy `.env.example` to `.env` (`AGENT_MODEL`, `OPENAI_API_KEY`, 
 
 ## Architecture
 
-Launchers dispatch through `agents/registry.py` by `harness.name` (see Harness modularization below): `mini_swe` wraps the unmodified upstream `DefaultAgent` loop, `micro` is the project's own loop. For mini there are two execution paths:
+Launchers dispatch through `agents/registry.py` by `harness.name` (see Harness modularization below): `mini_swe` wraps the unmodified upstream `DefaultAgent` loop, `micro` is the project's own loop, and `swe_agent` wraps the vendored official SpreadsheetBench-2 `SWE-agent` (`third_party/swe-agent/`, `sweagent==1.1.0`) over a persistent PTY Bash session (`ExecutorDeployment` / `PersistentBashRuntime`). For mini/swe_agent there are two execution paths:
 
 1. **Local path**: `scripts/run_agent.py` calls `MiniSweAdapter.run()` (`src/agent_research/agents/mini_swe/adapter.py`), which builds `DefaultAgent(model, LocalEnvironment, **config["agent"])` from `configs/agents/mini_swe.yaml`. The selected agent/environment YAML is composed with independent model and prompt profiles; the upstream agent receives merged options. See the newest README section for defaults.
 2. **Harbor path**: `scripts/run_benchmark.py` generates a smoke task on the fly (task.toml, docker-compose, verifier `tests/test.sh`) under the output dir and runs a Harbor `Job` with the custom agent `agent_research.benchmarks.harbor_agent:ResearchMiniSweAgent`. The mini loop runs **on the host inside the project `.venv`**, not inside the container. `HarborEnvironmentBridge` subclasses `LocalEnvironment` and forwards each synchronous `execute()` to the async Harbor `environment.exec()` with `asyncio.run_coroutine_threadsafe`. The agent loop itself runs in `asyncio.to_thread`. After the run, the native trajectory (`mini-swe-agent.trajectory.json`) is converted to ATIF `trajectory.json` with Harbor's built-in `convert_mini_swe_agent_to_atif`. Exit statuses `Submitted`, `LimitsExceeded`, and `TimeExceeded` allow verifier grading; other statuses raise.
@@ -143,15 +143,15 @@ works independently of the `ssb-tools` extension, which adds `view_xlsx` and `su
 Use `mini_swe_harbor.yaml` for the minimal Harbor smoke, `mini_swe.yaml` for native Bash
 with context management, and `mini_swe_v2.yaml` for that plus observation truncation and context compaction. The SpreadsheetBench reproduction profile selects its prompt separately.
 
-## Harness modularization (2026-11-03)
+## Harness modularization (2026-11-03; swe_agent added 2026-12-06)
 
-See AGENTS.md "Harness modularization" and docs/architecture/harness_modularization.md §7.
-Harnesses (mini_swe, micro) are selected by `harness.name` in configs/agents/*.yaml with an
-ordered `extensions` list; launchers dispatch through agents/registry.py. agents/base.py,
-common/llm.py and optimizations/base.py are now implemented. common/, optimizations/, tools/ and
-benchmarks/ must not import minisweagent or a harness package; mini's upstream translation lives
-in agents/mini_swe/environment.py. Use mini_swe for experiments its hooks can express. micro.yaml is the base for experiments requiring loop-level control.
-Keep tests/unit/test_module_parity.py and test_composition.py passing.
+See AGENTS.md "Harness modularization", `docs/architecture/harness_modularization.md` §7, and `docs/baselines/swe_agent.md`.
+Harnesses (`mini_swe`, `micro`, `swe_agent`) are selected by `harness.name` in `configs/agents/*.yaml` with an
+ordered `extensions` list; launchers dispatch through `agents/registry.py`. `agents/base.py`,
+`common/llm.py` and `optimizations/base.py` are implemented. `common/`, `optimizations/`, `tools/` and
+`benchmarks/` must not import `minisweagent`, `sweagent`, `swerex`, or any harness package (enforced alongside 3-way harness mutual isolation by `tests/unit/test_composition.py`).
+`swe_agent` adds `configs/agents/{swe_agent_harbor,swe_agent,swe_agent_ssb,swe_agent_ssb_compact}.yaml`, `ResearchSweAgent`, persistent bash session semantics with non-root `/root` redirection, and dual `.traj` + `swe-agent.trajectory.json` output.
+Keep `tests/unit/test_module_parity.py`, `test_composition.py`, and `test_swe_agent_harness.py` passing.
 
 
 

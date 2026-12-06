@@ -150,3 +150,11 @@ class ResearchMicroAgent(ResearchHarborAgent):
     @staticmethod
     def name():
         return "research-micro"
+
+
+class ResearchSweAgent(ResearchHarborAgent):
+    HARNESS = "swe_agent"
+
+    @staticmethod
+    def name():
+        return "research-swe-agent"

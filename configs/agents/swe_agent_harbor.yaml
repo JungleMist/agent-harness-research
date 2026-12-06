@@ -1,0 +1,8 @@
+# Minimal SWE-agent profile for Harbor integration smoke; CLI budgets override explicitly.
+agent:
+  step_limit: 30
+  cost_limit: 0
+  wall_time_limit_seconds: 1200
+  command_timeout_seconds: 60  # per command; Harbor environment: configs/environments/
+harness:
+  name: swe_agent
