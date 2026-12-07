@@ -1050,3 +1050,13 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 
 运行入口为 `scripts/run_gepa_experiment.py`，配置为 `configs/experiments/gepa_v1.yaml`。五槽提示支持 mini 与 micro，搜索、曝光审计、工作簿成组切分、留出评测和时机交互实验的命令与产物见 [GEPA 实施修订](docs/architecture/gepa_context_optimization.md#8-2026-12-05-实施修订与运行方式)。本地可用 mini-dataset 运行 dry-run 与离线 smoke。
 弱任务模型 cell 见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`：task model 为本地 qwen3.5-4B（8002），反思模型为 Featherless `deepseek-ai/DeepSeek-V4.1-Flash-1017`。qwen3.5-4B 在 SpreadsheetBench-2 上二值 reward 为 0（audit 0/4，补测 Financial/Template 0/6），当前统一使用二值 reward 优先、修改与回归准确率均值次之的评分顺序。真实基线允许零交付，见设计文档第 8.2 节。
+
+## 2026-12-07：GEPA 三档初始种子（Weak / Standard / Strong Seed）
+
+为支持 4B 模型在 GEPA 中的“从零优化 / 标准基线 / 优化空间”三组对照，在共用 `configs/prompts/gepa_swe.yaml` 固定占位符骨架的基础上新增两套可优化五槽种子配置，并统一将五槽字符上限设为 `task_framing: 3600`、其余各槽 `1200`：
+
+- **Weak Seed（`weak`）**：`configs/prompts/gepa_swe.yaml`（原极简五槽提示不变，保持默认与既有 `c0` 哈希兼容）；
+- **Standard Seed（`standard`）**：`configs/prompts/gepa_swe_standard.yaml`（明确单工具调用、输入输出路径与无关单元格保护协议、四步工作流及错误/格式恢复，对应实验配置 `configs/experiments/gepa_v1_qwen4b_featherless_standard.yaml`）；
+- **Strong Seed（`strong`）**：`configs/prompts/gepa_swe_strong.yaml`（细化五步工作流、`view_xlsx`/`bash`/`submit` 参数说明、通用 `openpyxl` 示例、LibreOffice 重算验证策略及分故障恢复，对应 `configs/experiments/gepa_v1_qwen4b_featherless_strong.yaml`）。
+
+可通过实验配置中的 `seed_preset`、`scripts/run_gepa_experiment.py --seed-preset {weak,standard,strong}`、agent 扩展 `gepa_context.seed_preset` 或 `--prompt-config` 切换；详见 [GEPA 设计文档第 8.3 节](docs/architecture/gepa_context_optimization.md#83-三档初始种子weak--standard--strong-seed2026-12-07)。

@@ -58,3 +58,63 @@ def test_harbor_bridge_excludes_infrastructure_without_retry(tmp_path, monkeypat
     assert calls == [tasks]
     assert rows[0].score.search_key is None
     assert [r.score.attempt_count for r in rows] == [1, 1]
+
+
+def test_seed_presets_smoke_and_dry_run(tmp_path):
+    import pytest
+    from gepa import Candidate
+    from agent_research.optimizations.gepa_context.manifest import load_seed_slots, seed_prompt_path
+
+    exp_configs = {
+        "weak": "configs/experiments/gepa_v1_qwen4b_featherless.yaml",
+        "standard": "configs/experiments/gepa_v1_qwen4b_featherless_standard.yaml",
+        "strong": "configs/experiments/gepa_v1_qwen4b_featherless_strong.yaml",
+    }
+    for preset, rel in exp_configs.items():
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/run_gepa_experiment.py"),
+                "--dataset",
+                str(ROOT / "datasets/mini-dataset"),
+                "--output",
+                str(tmp_path / f"dry-{preset}"),
+                "--experiment-config",
+                str(ROOT / rel),
+                "--dry-run",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(res.stdout)
+        assert payload["protocol"]["seed_preset"] == preset
+        assert payload["protocol"]["sources"]["A"]["prompts"]["path"] == str(seed_prompt_path(preset))
+        assert not (tmp_path / f"dry-{preset}").exists()
+
+    for preset in ("standard", "strong"):
+        output = tmp_path / f"smoke-{preset}"
+        cmd = [
+            sys.executable,
+            str(ROOT / "scripts/run_gepa_experiment.py"),
+            "--smoke",
+            "--dataset",
+            str(ROOT / "datasets/mini-dataset"),
+            "--output",
+            str(output),
+            "--seed-preset",
+            preset,
+        ]
+        subprocess.run(cmd, check=True)
+        protocol = json.loads((output / "run_protocol.json").read_text())
+        assert protocol["seed_preset"] == preset
+        assert protocol["sources"]["A"]["prompts"]["path"] == str(seed_prompt_path(preset))
+        dose0 = json.loads((output / "seed_42/A/search/checkpoints/dose_0.json").read_text())
+        assert dose0["sha256"] == Candidate("c0", load_seed_slots(preset)).sha256
+
+        other = "weak" if preset == "standard" else "standard"
+        bad = subprocess.run(
+            cmd[:-1] + [other, "--resume"], capture_output=True, text=True
+        )
+        assert bad.returncode != 0
+        assert "seed_preset" in bad.stderr

@@ -15,7 +15,11 @@ from agent_research.common.config import compose_config, extension_options
 from agent_research.common.paths import ROOT
 from agent_research.optimizations.gepa_context.analysis import interaction, paired
 from agent_research.optimizations.gepa_context.audit import baseline_admission, run_canary_check
-from agent_research.optimizations.gepa_context.manifest import GepaContextConfig
+from agent_research.optimizations.gepa_context.manifest import (
+    GepaContextConfig,
+    preset_for_prompt_path,
+    seed_prompt_path,
+)
 from agent_research.optimizations.gepa_context.runner import (
     HarborGepaEvaluator,
     ReflectorTransport,
@@ -40,7 +44,27 @@ def run(args):
     previous = read(protocol_path) if protocol_path.is_file() else None
     if previous and (str(dataset) != previous["dataset"] or args.smoke != previous["engineering_smoke"]):
         raise ValueError("Choose the dataset and smoke mode belonging to this output")
-    cfg = previous["configuration"] if previous else yaml.safe_load(args.experiment_config.read_text())
+    cfg = dict(previous["configuration"] if previous else yaml.safe_load(args.experiment_config.read_text()))
+    cli_seed = getattr(args, "seed_preset", None)
+    if previous:
+        recorded_seed = previous.get("seed_preset") or cfg.get("seed_preset", "weak")
+        if cli_seed is not None and cli_seed != recorded_seed:
+            raise ValueError("Choose the seed_preset belonging to this output")
+        prompt_override = None
+    else:
+        prompt_override = None
+        if cli_seed is not None:
+            cfg["seed_preset"] = cli_seed
+            cfg.pop("prompt_config", None)
+            prompt_override = seed_prompt_path(cli_seed)
+        elif cfg.get("prompt_config"):
+            prompt_override = ROOT / cfg["prompt_config"]
+            inferred = preset_for_prompt_path(prompt_override)
+            if cfg.get("seed_preset") and inferred != cfg["seed_preset"]:
+                raise ValueError("Experiment config prompt_config conflicts with seed_preset")
+            cfg.setdefault("seed_preset", inferred or "custom")
+        elif cfg.get("seed_preset"):
+            prompt_override = seed_prompt_path(cfg["seed_preset"])
     policy = ["reward", "mean(modification_accuracy,regression_accuracy)"]
     if previous and previous.get("score_order") != policy and any(output.glob("seed_*/**/search/*")):
         raise ValueError("Existing search used an earlier scoring protocol; use a new output directory")
@@ -65,7 +89,10 @@ def run(args):
     environment, environment_source = load_environment_config(environment_path)
     if previous:
         profiles = {k: snapshots / f"{k}.yaml" for k in profiles}
-    resolved = {k: compose_config(p, None if previous else model) for k, p in profiles.items()}
+    resolved = {
+        k: compose_config(p, None if previous else model, None if previous else prompt_override)
+        for k, p in profiles.items()
+    }
     mechanisms = {
         k: GepaContextConfig.model_validate(extension_options(c, "gepa_context"))
         for k, (c, _) in resolved.items()
@@ -80,9 +107,15 @@ def run(args):
         comparable.append(c)
     if comparable[0] != comparable[1] or mechanisms["A"].trigger == mechanisms["B"].trigger:
         raise ValueError("The A and B profiles must differ only in reminder timing")
+    effective_seed = (
+        previous.get("seed_preset") or cfg.get("seed_preset", "weak")
+        if previous
+        else cfg.setdefault("seed_preset", mechanisms["A"].seed_preset or "weak")
+    )
     protocol = previous or dict(
         dataset=str(dataset),
         engineering_smoke=args.smoke,
+        seed_preset=effective_seed,
         configuration=cfg,
         score_order=policy,
         environment_source=environment_source,
@@ -287,6 +320,7 @@ def main():
     p.add_argument("--dataset", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--phase", choices=("audit", "search", "evaluate", "h3", "all"), default="all")
+    p.add_argument("--seed-preset", choices=("weak", "standard", "strong"), default=None)
     p.add_argument("--workers", type=int, default=1)
     for option in ("dry-run", "smoke", "resume"):
         p.add_argument("--" + option, action="store_true")
