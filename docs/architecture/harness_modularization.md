@@ -195,4 +195,5 @@ harness 效应与模块效应天然混杂。实验必须固定完整元组并记
    `configs/environments/*.yaml` 是 `JobConfig` 的子集，原样透传。命令超时留在 agent 配置，字段为
    `agent.command_timeout_seconds`。dataset↔environment 特征匹配不实施，任务内容由 Harbor 任务目录声明。
    详见 `p3_environment_decoupling.md`。
+10. **`context_management` 的定位修正（2026-12-07）**：`context_management` 虽保留在中立模块池 `optimizations/context_management.py` 并通过 `extensions` 列表挂载以跨 `mini_swe` / `micro` 共享，但在研究设计上属于基础 harness 的**必要组件**，不再作为 §2.7 / §3.2 所述的“可选研究变量”做开/关消融。所有真实模型运行须启用 `context_management` 并将模型输入/输出预算限制在端点实际上下文窗口内；任何 API 上下文超限错误均不在研究范围内，绝不应出现。无扩展档案（`mini_swe_harbor.yaml`、裸 `micro.yaml`）仅用于离线脚本 smoke 与底层循环测试。
 

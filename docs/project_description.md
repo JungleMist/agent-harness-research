@@ -18,6 +18,8 @@
 
 **研究问题（因子化处理效应）**：一个 *cell* = 模型 × 基础 harness 的组合。每种优化——上下文管理、文档注入、RSI 经验复用等——都是**可独立启用的干预**。实验先在 cell 内计算配对差 Δ = metric(处理) − metric(对照)（增量效应用 A+B 对 A 比较），再比较 Δ 跨 cell 的系统性差异；剂量参数（迭代轮数、预算）须预先声明并记录剂量–响应。绝对分数只作基线语境，同时报告不确定度、评分覆盖率、失败与实际资源消耗。
 
+> 2026-12-07 注：上下文管理（`context_management`）已从“可独立启用的实验干预 / 研究变量”重新定位为**基础 harness 的必要组件**（代码仍保留在中立模块池 `optimizations/context_management.py` 以跨 harness 共享；无扩展的 `mini_swe_harbor.yaml` 与裸 `micro.yaml` 仅用于离线脚本 smoke 或循环测试）。任何模型 API 上下文超限（context length / window exceeded）错误均不在研究范围内，在有效实验中绝不应出现；本文第 0 节、§1.6、§2.1 中将 `context_management` 列为可选干预或“研究变量”的表述均为 2026-11-05 时点的历史快照，现行口径以此注及 `README.md` 最新章节为准。
+
 **选择代数**：`(harness + extensions) + model + (datasets + environments)`——harness 与 extensions 轻度绑定（由 `configs/agents/` 的一个 YAML 表达一个组合），model 完全自由（`configs/models/`），environment 由 Harbor 管理（`configs/environments/` 是 Harbor `JobConfig` 子集），任务内容由 Harbor 任务目录声明。
 
 **当前测试状态**：`uv run --locked pytest -q` → **229 passed, 16 skipped**（默认跳过需要真实 Docker 的集成测试；`RUN_DOCKER_TESTS=1` 后 2026-11-03 时点为 146 项全通过）。

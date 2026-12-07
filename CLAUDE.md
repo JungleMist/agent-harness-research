@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Research scaffold for studying agent-harness optimizations. The current phase runs SpreadsheetBench-2 trials, RSI self-improvement experiments and engineering smoke tests with **Harbor 0.25.0 + mini-SWE-agent 2.4.6** (Harbor upgraded from 0.22.0 on 2026-11-04). The README (in Chinese) is the source of truth for the pinned baseline and the record of what has been verified (newest dated sections win). Read `BENCHMARK_PROTOCOL.md` before touching benchmark or protocol code; AGENTS.md mirrors this file with a fuller layout section; `docs/project_description.md` describes the factorial research goals.
 
-Research principle (AGENTS.md): every optimization (context management, documentation injection, RSI lesson reuse, future ones) is a separately selectable intervention. A cell is model × base harness; the measured quantity is the paired within-cell Δ = metric(treatment) − metric(control) on the same task IDs and protocol, compared across cells. Design the control first; for dosed methods (iterations, budget) fix dose levels and control before running.
+Research principle (AGENTS.md): every optimization (domain tools, documentation injection, RSI lesson reuse, GEPA prompt optimization, future ones) is a separately selectable intervention. `context_management` is a required component of the base harness for every real-inference cell (not an optional on/off ablation), and any API context-limit / context-window overflow error (provider rejection or `ContextWindowExceededError`) is outside the research scope and must never occur. A cell is model × base harness; the measured quantity is the paired within-cell Δ = metric(treatment) − metric(control) on the same task IDs and protocol, compared across cells. Design the control first; for dosed methods (iterations, budget) fix dose levels and control before running.
 
 Many planned files are **intentionally empty**: `agents/openhands/extensions.py`, everything under `agents/openhands/`, `optimizations/{tool_feedback,error_recovery,trajectory_selection}.py`, `configs/agents/openhands.yaml`, `docker/agent-runner.Dockerfile`, `benchmarks/metrics.py`, `scripts/compare_results.py`, `tests/integration/test_openhands.py`, and other explicitly empty placeholder configs. Model/agent/prompt profiles are implemented. `third_party/software-agent-sdk/` is a placeholder. Don't fill these in with stub or fake implementations unless asked; only the modules the README marks "已实现" (implemented) contain code.
 
@@ -138,10 +138,8 @@ source hashes remain provenance only. Dry-run writes nothing. The shell launcher
 
 ## Independent tools and context management
 
-See AGENTS.md. Native Bash belongs to the mini_swe harness. The `context_management` extension
-works independently of the `ssb-tools` extension, which adds `view_xlsx` and `submit`.
-Use `mini_swe_harbor.yaml` for the minimal Harbor smoke, `mini_swe.yaml` for native Bash
-with context management, and `mini_swe_v2.yaml` for that plus observation truncation and context compaction. The SpreadsheetBench reproduction profile selects its prompt separately.
+See AGENTS.md. Native Bash belongs to the mini_swe harness. `context_management` is decoupled in code from `ssb-tools` (which adds `view_xlsx` and `submit`) so both native-Bash and `ssb-tools` profiles share it across `mini_swe` and `micro`, while serving as a **required base-harness component for all real-inference runs**.
+Use `mini_swe.yaml` for native Bash with `context_management`, `mini_swe_v2.yaml` for adding recoverable `observation_truncation`, and `spreadsheetbench_swe.yaml` / `gepa_swe.yaml` for `ssb-tools`. Extension-free `mini_swe_harbor.yaml` (still the legacy Harbor CLI default) and bare `micro.yaml` are strictly for minimal offline/scripted Harbor integration smoke or loop-level tests; real-model runs must explicitly select a `context_management`-enabled profile.
 
 ## Harness modularization (2026-11-03)
 
@@ -239,3 +237,14 @@ metadata (`common/atif.py`), including partial ATIF for failed runs; RSI relies 
 `context_management.observation_truncation` is disabled when omitted. It truncates outbound tool
 messages only; full task-local outputs and raw trajectory data are preserved.
 See docs/architecture/observation_truncation.md and tests/unit/test_observation.py.
+
+
+## Context management repositioning (2026-12-07)
+
+`context_management` is a required base-harness component for all real-inference runs, not an
+optional on/off intervention. Ensure `model.max_input_tokens + model.max_output_tokens` (with
+tokenizer safety margin) fits within the endpoint's actual served context window (e.g., vLLM
+`--max-model-len`). Any API context-limit / context-window overflow error (provider rejection or
+`ContextWindowExceededError`) across subject, summary, RSI observer/coach, or GEPA reflector calls
+is outside the research scope and must never occur; fix the misconfiguration and rerun rather than
+recording it as a valid run result.
