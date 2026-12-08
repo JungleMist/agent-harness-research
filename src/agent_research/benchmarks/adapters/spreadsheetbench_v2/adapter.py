@@ -37,6 +37,14 @@ def source_file(root: Path, relative: str) -> Path:
     return path
 
 
+def write_shared_environment(root: Path):
+    shared = root / "_shared_environment"
+    shutil.copytree(TEMPLATE / "environment", shared)
+    dockerfile = (RESOURCES / "spreadsheet.Dockerfile").read_text()
+    dockerfile += (shared / "Dockerfile").read_text() + "\nWORKDIR /workspace\n"
+    (shared / "Dockerfile").write_text(dockerfile)
+
+
 class SpreadsheetBenchV2Adapter:
     def __init__(self, output_dir: Path, dataset_root: Path, limit: int | None = None,
                  overwrite: bool = False, task_ids: list[str] | None = None,
@@ -103,11 +111,7 @@ class SpreadsheetBenchV2Adapter:
         self.output_dir.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".spreadsheetbench-v2-", dir=self.output_dir.parent))
         try:
-            shared = staging / "_shared_environment"
-            shutil.copytree(TEMPLATE / "environment", shared)
-            dockerfile = (RESOURCES / "spreadsheet.Dockerfile").read_text()
-            dockerfile += (shared / "Dockerfile").read_text() + "\nWORKDIR /workspace\n"
-            (shared / "Dockerfile").write_text(dockerfile)
+            write_shared_environment(staging)
             generated = [self.generate_task(staging, *task) for task in tasks]
             manifest = {"adapter": "spreadsheetbench-v2", "upstream_url": "https://github.com/harbor-framework/adapters",
                         "upstream_commit": UPSTREAM, "source_sha256": sources, "adapter_resources_sha256": resources,

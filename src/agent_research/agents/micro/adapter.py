@@ -98,7 +98,14 @@ class MicroAdapter:
         env = env_class(base, timeout_template=prompts.get("command_cancelled_timeout_template", DEFAULT_TIMEOUT_TEMPLATE),
                         archive_observations=archive_observations)
         if smoke:
-            chat = ScriptedChat.spreadsheet(task_vars, "spreadsheet" if ssb_tools else "bash_only") if task_vars else ScriptedChat()
+            from agent_research.common.smoke import bash_smoke_commands
+            commands = bash_smoke_commands(task)
+            if task_vars:
+                chat = ScriptedChat.spreadsheet(task_vars, "spreadsheet" if ssb_tools else "bash_only")
+            elif commands:
+                chat = ScriptedChat(iter(("bash", {"command": cmd}) for cmd in commands))
+            else:
+                chat = ScriptedChat()
         else:
             chat = self._chat(model_name)
         transport = Transport(chat, tools)

@@ -1050,3 +1050,7 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 
 运行入口为 `scripts/run_gepa_experiment.py`，配置为 `configs/experiments/gepa_v1.yaml`。五槽提示支持 mini 与 micro，搜索、曝光审计、工作簿成组切分、留出评测和时机交互实验的命令与产物见 [GEPA 实施修订](docs/architecture/gepa_context_optimization.md#8-2026-12-05-实施修订与运行方式)。本地可用 mini-dataset 运行 dry-run 与离线 smoke。
 弱任务模型 cell 见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`：task model 为本地 qwen3.5-4B（8002），反思模型为 Featherless `deepseek-ai/DeepSeek-V4.1-Flash-1017`。qwen3.5-4B 在 SpreadsheetBench-2 上二值 reward 为 0（audit 0/4，补测 Financial/Template 0/6），当前统一使用二值 reward 优先、修改与回归准确率均值次之的评分顺序。真实基线允许零交付，见设计文档第 8.2 节。
+
+## 2026-12-07：InstructExcel 单操作与 SpreadsheetBench v1 跨用例任务
+
+两套本地数据通过原有 Harbor 单题、批量和轨迹导出入口运行。InstructExcel 的派生子集提交编辑后的工作簿；SpreadsheetBench v1 每题提交一个脚本，在多个输入上复用。数据准备、离线工作簿缓存、评分边界、工程验收和独立 pilot 见[移植与运行说明](docs/data_preparation/workbook_benchmarks.md)。

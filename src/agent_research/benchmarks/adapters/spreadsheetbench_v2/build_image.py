@@ -14,9 +14,9 @@ def main():
     manifest = json.loads((root / "conversion_manifest.json").read_text())
     shared = manifest["shared_environment"]
     context = (root / shared["directory"]).resolve()
-    if (manifest["adapter"] != "spreadsheetbench-v2" or not context.is_relative_to(root)
+    if (manifest["adapter"] not in {"spreadsheetbench-v2", "spreadsheetbench-v1", "instructexcel-workbook-atomic"} or not context.is_relative_to(root)
             or context == root or not (context / "Dockerfile").is_file()):
-        raise ValueError("Not a generated SpreadsheetBench-v2 environment")
+        raise ValueError("Not a generated workbook task environment")
     subprocess.run(["docker", "build", "-t", shared["docker_image"], str(context)], check=True)
 
 

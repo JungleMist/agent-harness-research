@@ -1,0 +1,14 @@
+{
+  "libreoffice": "7.0.4.2",
+  "upstream_commit": "49b73a9",
+  "golden_sha256": {
+    "a904f4b32a2d1f70cff290e736395800af591efcb450cb4a8a160b20e756fee5": {
+      "source_id": "54105",
+      "reason": "upstream cannot decode the recalculated reference with openpyxl in full mode (TypeError: expected int)"
+    },
+    "e01211d4938ec150d52102654cb1728cf500b1850a775e964bd4b3397c36a7ff": {
+      "source_id": "59932",
+      "reason": "recalculated reference contains invalid XML (ParseError at line 2, column 2275)"
+    }
+  }
+}

@@ -199,10 +199,10 @@ class ContextAgent(DefaultAgent):
 class ScriptedComposedModel(ComposedModel):
     """Deterministic engineering smoke with the selected tools and context."""
 
-    def __init__(self, *, task_context, **kwargs):
+    def __init__(self, *, task_context, commands=None, **kwargs):
         super().__init__(**kwargs)
         self.calls = (spreadsheet_smoke_calls(task_context, "spreadsheet" if self.ssb_tools else "bash_only")
-                      if task_context else iter(("bash", {"command": command}) for command in SMOKE_COMMANDS))
+                      if task_context else iter(("bash", {"command": command}) for command in (commands or SMOKE_COMMANDS)))
         self.prefix = "ssb-smoke-" if task_context else "smoke-"
         self.thought = "Engineering smoke tool check." if task_context else "Deterministic engineering smoke test."
         self.sequence = 0

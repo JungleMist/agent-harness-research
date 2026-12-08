@@ -117,3 +117,7 @@ Python 批量入口将源文档复制到 config_snapshot/documentation，各子�
 详见 docs/experiments/openpyxl_documentation.md；示例环境 profile 需填写真实文档源目录。
 验证：默认回归 216 passed, 17 skipped；新增真实 Docker 4 passed（双 harness × 开/关，脚本模型）。
 未捆绑正式 openpyxl 文档内容，调用方提供 source；工程夹具不作为开发文档。
+
+## 2026-12-07：工作簿单操作与跨用例脚本
+
+选择对应的本地任务目录，使用通用 Python dataset runner 及 `harbor_docker_submission.yaml`，按题收集 `artifacts/submission/`。InstructExcel 记录整题工作簿正确性。v1 每条指令仅运行一次 agent，脚本复用于本题全部用例，汇总 hard、soft 和原样复制对照。公式统一在 verifier 镜像中重算，基础设施异常从已评分分母中单列。交叉比较使用各自协议内的配对任务和指标。[数据准备与验证](docs/data_preparation/workbook_benchmarks.md)

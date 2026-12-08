@@ -14,7 +14,7 @@ from agent_research.common.llm import (REQUEST_DEFAULTS, DeadlineExceeded, Reque
                                        resolve_cost_tracking, resolve_model_config, resolve_request_config,
                                        resolve_sampling_config, resolve_thinking_config)
 from agent_research.common.paths import ROOT
-from agent_research.common.smoke import SMOKE_COMMANDS, SMOKE_TASK, scripted_response
+from agent_research.common.smoke import SMOKE_COMMANDS, SMOKE_TASK, bash_smoke_commands, scripted_response
 from agent_research.common.task_metrics import chat_trajectory_metrics
 from dotenv import load_dotenv
 from minisweagent.agents.default import DefaultAgent
@@ -127,8 +127,9 @@ class MiniSweAdapter:
             if context_options is not None:
                 extra_model["max_input_tokens"] = self.config["model"].get("max_input_tokens")
                 agent_class = ContextAgent
+        commands = bash_smoke_commands(task) if smoke else None
         if smoke and not composed:
-            model = SmokeModel()
+            model = SmokeModel(commands) if commands else SmokeModel()
         else:
             resolved = self.resolve_model_config(model_name) if not smoke else {"name": "openai/harness-smoke", "base_url": None, "api_key": None}
             transport = self.resolve_request_config()
@@ -140,6 +141,8 @@ class MiniSweAdapter:
             model_class = (ScriptedComposedModel if smoke else ComposedModel) if composed else CredentialSafeLitellmModel
             if smoke:
                 extra_model["task_context"] = task_vars
+                if commands:
+                    extra_model["commands"] = commands
             model = model_class(model_name=resolved["name"],
                 model_kwargs=kwargs, api_key=resolved["api_key"],
                 cost_tracking="ignore_errors" if smoke else self.resolve_cost_tracking(resolved["base_url"]),

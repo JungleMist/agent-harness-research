@@ -14,6 +14,22 @@ SMOKE_COMMANDS = (
 SMOKE_SUMMARY = "Engineering smoke memory: input was inspected; retain the workbook paths and verify the output."
 
 
+def bash_smoke_commands(task):
+    """Exercise the submission interface of the two workbook ports offline."""
+    if ("python solve.py INPUT.xlsx OUTPUT.xlsx" in task
+            and "/mnt/spreadsheet_output/solve.py" in task):
+        script = "import shutil, sys\nshutil.copyfile(sys.argv[1], sys.argv[2])\n"
+        return ("ls -l /mnt/spreadsheet_data/input.xlsx",
+                "printf %s " + shlex.quote(script) + " > /mnt/spreadsheet_output/solve.py",
+                "printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n'")
+    if ("Input workbook: `/mnt/spreadsheet_data/input.xlsx`." in task
+            and "Save the completed workbook to `/mnt/spreadsheet_output/output.xlsx`." in task):
+        return ("ls -l /mnt/spreadsheet_data/input.xlsx",
+                "cp /mnt/spreadsheet_data/input.xlsx /mnt/spreadsheet_output/output.xlsx",
+                "printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n'")
+    return None
+
+
 def spreadsheet_smoke_calls(task_context: dict, tools: str):
     source, output = task_context["spreadsheet_path"], task_context["output_path"]
     parent = shlex.quote(str(Path(output).parent))

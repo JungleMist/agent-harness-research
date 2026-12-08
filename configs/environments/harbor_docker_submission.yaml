@@ -1,0 +1,4 @@
+# The generated task declares its exact workbook or Python script artifact.
+environment:
+  type: docker
+  delete: true
