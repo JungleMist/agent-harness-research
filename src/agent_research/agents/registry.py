@@ -17,6 +17,11 @@ HARNESSES = {
         "adapter": "agent_research.agents.micro.adapter:MicroAdapter",
         "harbor_agent": "agent_research.benchmarks.harbor_agent:ResearchMicroAgent",
     },
+    "swe_agent": {
+        "manifest": "agent_research.agents.swe_agent.manifest:MANIFEST",
+        "adapter": "agent_research.agents.swe_agent.adapter:SweAgentAdapter",
+        "harbor_agent": "agent_research.benchmarks.harbor_agent:ResearchSweAgent",
+    },
 }
 EXTENSIONS = {
     "gepa_context": "agent_research.optimizations.gepa_context.manifest:MANIFEST",

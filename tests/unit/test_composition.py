@@ -27,12 +27,13 @@ def agent_yaml(tmp_path, **sections):
     return path
 
 
-def test_mini_rejects_a_module_it_cannot_host(tmp_path, monkeypatch):
+def test_mini_and_swe_agent_reject_a_module_they_cannot_host(tmp_path, monkeypatch):
     needs_loop = ModuleManifest(name="context_management", requires=frozenset({"loop.control", "context.prepare"}), layer="semantic")
     monkeypatch.setattr(context_management, "MANIFEST", needs_loop)
-    path = agent_yaml(tmp_path, harness={"name": "mini_swe"}, extensions=[{"name": "context_management"}])
-    with pytest.raises(ValueError, match=r"Harness 'mini_swe' cannot run this composition: extension 'context_management' requires loop.control"):
-        compose_config(path)
+    for harness in ("mini_swe", "swe_agent"):
+        path = agent_yaml(tmp_path, harness={"name": harness}, extensions=[{"name": "context_management"}])
+        with pytest.raises(ValueError, match=rf"Harness '{harness}' cannot run this composition: extension 'context_management' requires loop.control"):
+            compose_config(path)
     micro = agent_yaml(tmp_path, harness={"name": "micro"}, extensions=[{"name": "context_management"}])
     assert compose_config(micro)[0]["harness"] == {"name": "micro"}
 
@@ -69,10 +70,17 @@ def test_legacy_profiles_and_snapshots_read_as_mini_plus_extension(tmp_path):
 def test_report_lists_harness_capabilities_and_extension_requirements():
     micro = check_composition(compose_config(ROOT / "configs/agents/micro.yaml")[0])
     mini = check_composition(compose_config(ROOT / "configs/agents/mini_swe.yaml")[0])
+    swe = check_composition(compose_config(ROOT / "configs/agents/swe_agent.yaml")[0])
+    swe_ssb = check_composition(compose_config(ROOT / "configs/agents/swe_agent_ssb_compact.yaml")[0])
     assert micro["harness"] == "micro" and "loop.control" in micro["provides"]
     assert micro["extensions"] == []
     assert mini["extensions"][0]["name"] == "context_management"
     assert "loop.control" not in harness_manifest("mini_swe").provides
+    assert swe["harness"] == "swe_agent" and "loop.control" not in swe["provides"]
+    assert swe["extensions"][0]["name"] == "context_management"
+    assert [ext["name"] for ext in swe_ssb["extensions"]] == ["context_management", "ssb-tools"]
+    assert "loop.control" not in harness_manifest("swe_agent").provides
+    assert {"context.prepare", "execution.middleware", "termination.stop"} <= harness_manifest("swe_agent").provides
 
 
 def test_stop_decision_is_gradable_only():
@@ -128,9 +136,56 @@ def test_micro_runs_through_the_shared_harbor_agent(tmp_path):
                            config_path=str(ROOT / "configs/agents/mini_swe_harbor.yaml"))
 
 
+def test_swe_agent_runs_through_the_shared_harbor_agent(tmp_path):
+    from agent_research.benchmarks.harbor_agent import ResearchSweAgent
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.trajectories import Trajectory
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class Environment:
+        async def exec(self, command, cwd=None, timeout_sec=None):
+            if command == "test -d /workspace":
+                return SimpleNamespace(stdout="", stderr="", return_code=0)
+            process = await asyncio.create_subprocess_shell(command, cwd=workspace,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout, stderr = await process.communicate()
+            return SimpleNamespace(stdout=stdout.decode(), stderr=stderr.decode(), return_code=process.returncode)
+
+    async def run():
+        agent = ResearchSweAgent(logs_dir=tmp_path / "logs", smoke=True,
+                                 config_path=str(ROOT / "configs/agents/swe_agent_harbor.yaml"))
+        context = AgentContext()
+        await agent.setup(Environment())
+        await agent.run(SMOKE_TASK, Environment(), context)
+        return context
+
+    context = asyncio.run(run())
+    assert (workspace / "smoke.txt").read_text() == "harbor-mini-ok\n"
+    assert context.metadata["exit_status"] == "Submitted"
+    assert context.metadata["composition"]["harness"] == "swe_agent"
+    raw_traj = json.loads((tmp_path / "logs/swe-agent.traj").read_text())
+    assert isinstance(raw_traj["trajectory"], list) and isinstance(raw_traj["history"], list)
+    native_chat = json.loads((tmp_path / "logs/swe-agent.trajectory.json").read_text())
+    assert native_chat["trajectory_format"] == "swe-agent-chat-1"
+    assert native_chat["info"]["raw_traj_path"].endswith("swe-agent.traj")
+    atif = Trajectory.model_validate_json((tmp_path / "logs/trajectory.json").read_text())
+    assert atif.agent.name == "swe-agent" and len(atif.steps) > 0
+    assert atif.extra["observation_metadata"]["status"] == "enriched"
+    assert json.loads((tmp_path / "logs/metrics.json").read_text())["tool_calls_by_name"] == {"bash": 3}
+    with pytest.raises(ValueError, match="selects harness 'mini_swe'"):
+        ResearchSweAgent(logs_dir=tmp_path / "other", smoke=True,
+                           config_path=str(ROOT / "configs/agents/mini_swe_harbor.yaml"))
+
+
 def test_registry_dispatch_selects_the_configured_harness():
+    from agent_research.agents.registry import harbor_agent_import_path
     assert type(load_adapter(ROOT / "configs/agents/micro.yaml")).__name__ == "MicroAdapter"
     assert type(load_adapter(ROOT / "configs/agents/mini_swe.yaml")).__name__ == "MiniSweAdapter"
+    assert type(load_adapter(ROOT / "configs/agents/swe_agent.yaml")).__name__ == "SweAgentAdapter"
+    assert type(load_adapter(ROOT / "configs/agents/swe_agent_harbor.yaml")).__name__ == "SweAgentAdapter"
+    assert harbor_agent_import_path("swe_agent") == "agent_research.benchmarks.harbor_agent:ResearchSweAgent"
 
 
 def imports(path: Path) -> str:
@@ -138,13 +193,21 @@ def imports(path: Path) -> str:
 
 
 def test_dependency_direction():
-    neutral = [SRC / "agents/base.py", SRC / "agents/registry.py", *(SRC / "common").glob("*.py"),
-               *(SRC / "optimizations").glob("*.py"), *(SRC / "tools").glob("*.py"), *(SRC / "benchmarks").glob("*.py")]
+    neutral = [SRC / "agents/base.py", SRC / "agents/registry.py", *(SRC / "common").rglob("*.py"),
+               *(SRC / "optimizations").rglob("*.py"), *(SRC / "tools").rglob("*.py"), *(SRC / "benchmarks").rglob("*.py")]
     for path in neutral:
         text = imports(path)
-        assert "minisweagent" not in text, path
-        assert "agents.mini_swe" not in text and "agents.micro" not in text, path
+        for forbidden in ("minisweagent", "sweagent", "swerex", "agents.mini_swe", "agents.micro", "agents.swe_agent"):
+            assert not re.search(rf"\b{re.escape(forbidden)}\b", text), (path, forbidden)
     assert "agent_research" not in imports(SRC / "agents/base.py").replace("from __future__", "")
-    for own, other in (("micro", "mini_swe"), ("mini_swe", "micro")):
-        for path in (SRC / "agents" / own).glob("*.py"):
-            assert f"agents.{other}" not in path.read_text() and "minisweagent" not in (path.read_text() if own == "micro" else ""), path
+    harnesses = {"mini_swe": ("minisweagent",), "micro": (), "swe_agent": ("sweagent", "swerex")}
+    for own in harnesses:
+        others = [name for name in harnesses if name != own]
+        forbidden_pkgs = [pkg for name, pkgs in harnesses.items() if name != own for pkg in pkgs]
+        for path in (SRC / "agents" / own).rglob("*.py"):
+            imp_text = imports(path)
+            raw_text = path.read_text()
+            for other in others:
+                assert not re.search(rf"\bagents\.{re.escape(other)}\b", raw_text), (path, other)
+            for pkg in forbidden_pkgs:
+                assert not re.search(rf"\b{re.escape(pkg)}\b", imp_text), (path, pkg)

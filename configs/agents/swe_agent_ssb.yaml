@@ -1,0 +1,11 @@
+# SpreadsheetBench SWE-agent profile without context management.
+prompt_config: ../prompts/spreadsheetbench_swe.yaml
+agent:
+  step_limit: 50
+  cost_limit: 0
+  wall_time_limit_seconds: 3600
+  command_timeout_seconds: 60  # per command; Harbor environment: configs/environments/
+harness:
+  name: swe_agent
+extensions:
+  - name: ssb-tools

@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.docker, pytest.mark.skipif(os.environ.get("RUN_DOCKER_
                                                    reason="set RUN_DOCKER_TESTS=1")]
 
 
-@pytest.mark.parametrize("harness", ["mini_swe_harbor", "micro"])
+@pytest.mark.parametrize("harness", ["mini_swe_harbor", "micro", "swe_agent_harbor"])
 @pytest.mark.parametrize("enabled", [False, True])
 def test_harbor_setup_installs_docs_before_both_harnesses(tmp_path, monkeypatch, harness, enabled):
     from agent_research.benchmarks import harbor_agent

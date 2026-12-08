@@ -28,7 +28,7 @@ def test_profile_reaches_both_harbor_agents_without_backend_kwargs(tmp_path):
     config, _ = load_environment_config(path)
     assert describe(config)["setup"]["documentation"]["source"] == str(source)
     agents = [AgentConfig(import_path=f"agent_research.benchmarks.harbor_agent:Research{name}Agent")
-              for name in ("MiniSwe", "Micro")]
+              for name in ("MiniSwe", "Micro", "Swe")]
     job = job_config(config, job_name="j", jobs_dir=tmp_path, agents=agents, tasks=[TaskConfig(path=tmp_path)])
     assert job.environment.kwargs == {}
     assert all(a.kwargs["environment_setup"] == config["setup"] for a in job.agents)
@@ -97,15 +97,16 @@ def test_symlinks_not_copied_into_task_container(tmp_path):
         validate_setup({"documentation": {"enabled": True, "source": str(source)}}, tmp_path)
 
 
-@pytest.mark.parametrize("harness", ["mini_swe", "micro"])
+@pytest.mark.parametrize("harness", ["mini_swe", "micro", "swe_agent"])
 def test_shared_setup_changes_system_template_before_agent_run(tmp_path, harness):
-    from agent_research.benchmarks.harbor_agent import ResearchMiniSweAgent, ResearchMicroAgent
+    from agent_research.benchmarks.harbor_agent import ResearchMiniSweAgent, ResearchMicroAgent, ResearchSweAgent
     from agent_research.agents.registry import load_adapter
     path, _ = profile(tmp_path)
-    cls = ResearchMiniSweAgent if harness == "mini_swe" else ResearchMicroAgent
+    classes = {"mini_swe": ResearchMiniSweAgent, "micro": ResearchMicroAgent, "swe_agent": ResearchSweAgent}
+    configs = {"mini_swe": "mini_swe_harbor", "micro": "micro", "swe_agent": "swe_agent_harbor"}
     # Avoid transport initialization: exercise the actual shared setup method and selected adapter config.
-    agent = object.__new__(cls)
-    agent.adapter = load_adapter(Path(f"configs/agents/{'mini_swe_harbor' if harness == 'mini_swe' else 'micro'}.yaml"))
+    agent = object.__new__(classes[harness])
+    agent.adapter = load_adapter(Path(f"configs/agents/{configs[harness]}.yaml"))
     agent.logs_dir = tmp_path / "logs"
     agent.environment_setup = load_environment_config(path)[0]["setup"]
     before = agent.adapter.config["agent"]["system_template"]
