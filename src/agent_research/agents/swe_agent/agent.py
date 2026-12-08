@@ -79,6 +79,7 @@ class ResearchSweDefaultAgent(DefaultAgent):
         max_input_tokens: int | None = None,
         prompts: dict[str, Any] | None = None,
         gepa=None,
+        skillopt=None,
         extra_template_vars: dict[str, Any] | None = None,
         raw_traj_path=None,
         name: str = "main",
@@ -107,6 +108,7 @@ class ResearchSweDefaultAgent(DefaultAgent):
 
         self.prompts = deepcopy(prompts or {})
         self.gepa = gepa
+        self.skillopt = skillopt
         self.context_options = (
             ContextManagementConfig.model_validate(context_options)
             if context_options is not None
@@ -214,6 +216,11 @@ class ResearchSweDefaultAgent(DefaultAgent):
             return None
         return {"exposure_log": list(self.gepa.log)}
 
+    def skillopt_info(self) -> dict[str, Any] | None:
+        if self.skillopt is None:
+            return None
+        return self.skillopt.serialize()
+
     # Context & outbound model queries
     # --------------------------------
 
@@ -256,9 +263,14 @@ class ResearchSweDefaultAgent(DefaultAgent):
             if self.pipeline is not None:
                 if self.gepa:
                     self.gepa.before_prepare(self.chat_messages)
+                if self.skillopt:
+                    self.skillopt.before_prepare(self.chat_messages)
                 prepared = self.pipeline.prepare(self.chat_messages)
-            elif self.gepa:
-                self.gepa.before_prepare(self.chat_messages)
+            elif self.gepa or self.skillopt:
+                if self.gepa:
+                    self.gepa.before_prepare(self.chat_messages)
+                if self.skillopt:
+                    self.skillopt.before_prepare(self.chat_messages)
                 prepared = self.chat_messages
             else:
                 prepared = fallback_history
@@ -272,15 +284,22 @@ class ResearchSweDefaultAgent(DefaultAgent):
                     outbound = self.gepa.outbound(prepared)
                     self.gepa.audit(self.model.prepare_messages_for_api(outbound))
                     prepared = outbound
+                if self.skillopt:
+                    outbound = self.skillopt.outbound(prepared)
+                    self.skillopt.audit(self.model.prepare_messages_for_api(outbound))
+                    prepared = outbound
                 output = self.model.query(prepared)
                 return output, prepared
 
             current = prepared
             for attempt in range(2):
                 outbound = self.gepa.outbound(current) if self.gepa else current
+                outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
                 api_msgs = self.model.prepare_messages_for_api(outbound)
                 if self.gepa:
                     self.gepa.audit(api_msgs)
+                if self.skillopt:
+                    self.skillopt.audit(api_msgs)
                 self.context_requests.append(
                     self.pipeline.request_record(
                         current, api_msgs, bool(attempt), self.model.count_tokens(outbound)

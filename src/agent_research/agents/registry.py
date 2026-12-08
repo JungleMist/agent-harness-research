@@ -25,6 +25,7 @@ HARNESSES = {
 }
 EXTENSIONS = {
     "gepa_context": "agent_research.optimizations.gepa_context.manifest:MANIFEST",
+    "skillopt_context": "agent_research.optimizations.skillopt_context.manifest:MANIFEST",
     "context_management": "agent_research.optimizations.context_management:MANIFEST",
     "ssb-tools": "agent_research.tools.spreadsheet:MANIFEST",
 }

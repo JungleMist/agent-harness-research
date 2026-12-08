@@ -59,7 +59,9 @@ def positive_int(value):
 
 
 def add_dataset_arguments(parser):
-    parser.add_argument("--gepa-candidate", type=Path)
+    intervention = parser.add_mutually_exclusive_group()
+    intervention.add_argument("--gepa-candidate", type=Path)
+    intervention.add_argument("--skillopt-skill", type=Path, help="SkillOpt Markdown (.md) or candidate (.json) file")
     parser.add_argument("--workers", type=positive_int, help="Concurrent dataset tasks (default: 1)")
     parser.add_argument("--dry-run", action="store_true", help="Dataset discovery/config preview; no run directory or inference")
 
@@ -67,14 +69,15 @@ def add_dataset_arguments(parser):
 def dataset_options(args):
     return {name: getattr(args, name) for name in (
         "model", "steps", "command_timeout", "agent_config", "model_config", "prompt_config", "environment_config"
-    )} | {"wall": args.wall_time, "workers": args.workers or 1, "dry_run": args.dry_run, "gepa_candidate": args.gepa_candidate}
+    )} | {"wall": args.wall_time, "workers": args.workers or 1, "dry_run": args.dry_run,
+          "gepa_candidate": args.gepa_candidate, "skillopt_skill": args.skillopt_skill}
 
 
 async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, steps=None,
                       wall=None, command_timeout=None, workers=1, dry_run=False, smoke=False,
-                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, rsi_state=None, gepa_candidate=None, eval_seed=None):
-    if rsi_state is not None and gepa_candidate is not None:
-        raise ValueError("Choose only one of GEPA and RSI")
+                      agent_config=None, model_config=None, prompt_config=None, environment_config=None, task_names=None, rsi_state=None, gepa_candidate=None, skillopt_skill=None, eval_seed=None):
+    if sum(item is not None for item in (rsi_state, gepa_candidate, skillopt_skill)) > 1:
+        raise ValueError("Choose only one of GEPA, RSI and SkillOpt")
     dataset = dataset.expanduser().resolve()
     if not dataset.is_dir():
         raise ValueError(f"Dataset directory not found: {dataset}")
@@ -135,6 +138,11 @@ async def run_dataset(dataset: Path, output: Path | None = None, *, model=None, 
             candidate_snapshot = snapshot.parent / "gepa_candidate.json"
             candidate_snapshot.write_bytes(gepa_candidate.read_bytes())
             profiles += ["--gepa-candidate", str(candidate_snapshot)]
+        if skillopt_skill is not None:
+            suffix = ".json" if skillopt_skill.suffix.lower() == ".json" else ".md"
+            skill_snapshot = snapshot.parent / f"skillopt_skill{suffix}"
+            skill_snapshot.write_bytes(skillopt_skill.read_bytes())
+            profiles += ["--skillopt-skill", str(skill_snapshot)]
         if rsi_state is not None:
             state_snapshot = snapshot.parent / "rsi_state.json"
             state_snapshot.write_bytes(rsi_state.read_bytes())

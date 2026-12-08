@@ -100,6 +100,14 @@ class SweAgentAdapter:
             gepa = GepaContextRuntime(gepa_options)
             prompts = gepa.templates(prompts)
             options.update({k: prompts[k] for k in ("system_template", "instance_template")})
+        skillopt = None
+        skillopt_options = extension_options(self.config, "skillopt_context")
+        if skillopt_options is not None:
+            from agent_research.optimizations.skillopt_context.injection import SkillOptContextRuntime
+
+            skillopt = SkillOptContextRuntime(skillopt_options)
+            prompts = skillopt.templates(prompts)
+            options.update({k: prompts[k] for k in ("system_template", "instance_template")})
 
         archive_observations = bool(
             context_options and context_options.get("observation_truncation", {}).get("enabled", False)
@@ -213,6 +221,7 @@ class SweAgentAdapter:
             max_input_tokens=max_input_tokens,
             prompts=prompts,
             gepa=gepa,
+            skillopt=skillopt,
             extra_template_vars={**base_executor.get_template_vars(), "task": task, **task_vars},
             raw_traj_path=raw_path,
         )
@@ -257,6 +266,7 @@ class SweAgentAdapter:
                     config_sources=self.config_sources,
                     context_info=agent.context_info(),
                     gepa_info=agent.gepa_info(),
+                    skillopt_info=agent.skillopt_info(),
                     ssb_tools_info=ssb_tools_info,
                 )
             finally:

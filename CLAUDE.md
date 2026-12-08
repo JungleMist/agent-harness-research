@@ -248,3 +248,14 @@ tokenizer safety margin) fits within the endpoint's actual served context window
 `ContextWindowExceededError`) across subject, summary, RSI observer/coach, or GEPA reflector calls
 is outside the research scope and must never occur; fix the misconfiguration and rerun rather than
 recording it as a valid run result.
+
+
+## SkillOpt context optimization (2026-12-08)
+
+`src/skillopt/` (stdlib-only, MIT provenance to `microsoft/SkillOpt`) + `optimizations/skillopt_context/`
+implement validation-gated fast/slow text-space skill optimization aligned with GEPA (`8,400` char cap,
+`weak`/`standard`/`strong` seeds in `configs/prompts/skillopt_swe*.yaml`, `128` eval budget,
+`configs/experiments/skillopt_v1*.yaml`, `scripts/run_skillopt_experiment.py`). The `skillopt_context`
+extension runs on `mini_swe`, `micro`, and `swe_agent` (`configs/agents/skillopt_*.yaml`), is mutually
+exclusive with `gepa_context`, and exports deployable `best_skill.md` artifacts consumable via
+`run_harbor_task.py` / `run_benchmark.py --skillopt-skill`. See `docs/architecture/skillopt_context_optimization.md`.

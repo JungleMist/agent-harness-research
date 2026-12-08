@@ -98,6 +98,7 @@ class PlainObserver:
 
 class NoContext:
     gepa = None
+    skillopt = None
     """context.prepare: send the stored history unchanged."""
 
     def prepare(self, messages):
@@ -108,6 +109,10 @@ class NoContext:
             self.gepa.before_prepare(history)
             history = self.gepa.outbound(history)
             self.gepa.audit(api_messages(history))
+        if self.skillopt:
+            self.skillopt.before_prepare(history)
+            history = self.skillopt.outbound(history)
+            self.skillopt.audit(api_messages(history))
         return transport.query(history)
 
     def serialize(self):
@@ -147,6 +152,7 @@ class PromptObserver:
 
 class ManagedContext:
     gepa = None
+    skillopt = None
     """LastNObservations + compaction; summaries are tool-free requests on the shared budget.
 
     Budget, deadline and context failures end the run as the source harness does:
@@ -176,6 +182,8 @@ class ManagedContext:
         try:
             if self.gepa:
                 self.gepa.before_prepare(messages)
+            if self.skillopt:
+                self.skillopt.before_prepare(messages)
             return self.pipeline.prepare(messages)
         except (ContextWindowExceededError, CostLimitExceededError) as error:
             raise self._stop(error) from error
@@ -187,8 +195,11 @@ class ManagedContext:
         current = history
         for attempt in range(2):
             outbound = self.gepa.outbound(current) if self.gepa else current
+            outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
             if self.gepa:
                 self.gepa.audit(api_messages(outbound))
+            if self.skillopt:
+                self.skillopt.audit(api_messages(outbound))
             self.context_requests.append(self.pipeline.request_record(current, api_messages(outbound), bool(attempt),
                                                                       transport.count(outbound)))
             try:

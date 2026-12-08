@@ -83,6 +83,8 @@ class ResearchHarborAgent(BaseAgent):
             environment, self.environment_setup, self.logs_dir)
         if hint:
             self.adapter.config["agent"]["system_template"] += hint
+            if "prompts" in self.adapter.config and "system_template" in self.adapter.config["prompts"]:
+                self.adapter.config["prompts"]["system_template"] += hint
 
     async def run(self, instruction, environment, context: AgentContext):
         manifest = self.adapter.manifest
@@ -115,7 +117,7 @@ class ResearchHarborAgent(BaseAgent):
             atif.final_metrics.total_prompt_tokens = context.n_input_tokens
             atif.final_metrics.total_completion_tokens = context.n_output_tokens
             atif.final_metrics.total_cached_tokens = context.n_cache_tokens
-        recorded_extensions = {key: data["info"][key] for key in ("context_management", "ssb-tools", "baseline", "gepa_context")
+        recorded_extensions = {key: data["info"][key] for key in ("context_management", "ssb-tools", "baseline", "gepa_context", "skillopt_context")
                                if key in data["info"]}
         if recorded_extensions:
             atif.extra = {**(atif.extra or {}), **recorded_extensions}

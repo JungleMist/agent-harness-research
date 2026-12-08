@@ -46,6 +46,7 @@ def build_chat_trajectory(
     config_sources: dict[str, Any],
     context_info: dict[str, Any] | None = None,
     gepa_info: dict[str, Any] | None = None,
+    skillopt_info: dict[str, Any] | None = None,
     ssb_tools_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the standard OpenAI-chat trajectory consumed by task_metrics and ATIF conversion."""
@@ -84,6 +85,8 @@ def build_chat_trajectory(
         info["context_management"] = deepcopy(context_info)
     if gepa_info is not None:
         info["gepa_context"] = deepcopy(gepa_info)
+    if skillopt_info is not None:
+        info["skillopt_context"] = deepcopy(skillopt_info)
     if ssb_tools_info is not None:
         info["ssb-tools"] = deepcopy(ssb_tools_info)
 
@@ -109,6 +112,7 @@ def save_dual_trajectories(
     config_sources: dict[str, Any],
     context_info: dict[str, Any] | None = None,
     gepa_info: dict[str, Any] | None = None,
+    skillopt_info: dict[str, Any] | None = None,
     ssb_tools_info: dict[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Write both the raw SWE-agent .traj and the OpenAI-chat .trajectory.json."""
@@ -141,6 +145,7 @@ def save_dual_trajectories(
         config_sources=config_sources,
         context_info=context_info,
         gepa_info=gepa_info,
+        skillopt_info=skillopt_info,
         ssb_tools_info=ssb_tools_info,
     )
     output.write_text(json.dumps(chat_data, indent=2))

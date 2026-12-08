@@ -49,10 +49,32 @@ def validate_gepa_slots(slots: dict, path: str | Path | None = None) -> dict[str
     return deepcopy(slots)
 
 
+def validate_skillopt_skill(markdown: str, path: str | Path | None = None) -> str:
+    from skillopt.skill import normalize_skill_markdown, validate_skill_markdown
+
+    prefix = f"{path}: " if path is not None else ""
+    if not isinstance(markdown, str):
+        raise ValueError(f"{prefix}skillopt_skill must be a string")
+    try:
+        normalized = normalize_skill_markdown(markdown)
+    except ValueError as error:
+        raise ValueError(f"{prefix}invalid skillopt_skill: {error}") from error
+    ok, reason = validate_skill_markdown(normalized)
+    if not ok:
+        raise ValueError(f"{prefix}invalid skillopt_skill: {reason}")
+    return normalized
+
+
 def _load_prompt_yaml(path: Path) -> dict:
     data = yaml.safe_load(path.read_text())
-    if not isinstance(data, dict) or "prompts" not in data or set(data) - {"prompts", "gepa_slots"}:
+    if (
+        not isinstance(data, dict)
+        or "prompts" not in data
+        or set(data) - {"prompts", "gepa_slots", "skillopt_skill"}
+    ):
         raise ValueError(f"{path}: prompt config requires a prompts mapping")
+    if "gepa_slots" in data and "skillopt_skill" in data:
+        raise ValueError(f"{path}: prompt config cannot define both gepa_slots and skillopt_skill")
     return data
 
 
@@ -61,6 +83,8 @@ def load_prompts(path: str | Path) -> dict:
     data = _load_prompt_yaml(path)
     if "gepa_slots" in data:
         validate_gepa_slots(data["gepa_slots"], path)
+    if "skillopt_skill" in data:
+        validate_skillopt_skill(data["skillopt_skill"], path)
     return validate_prompts(data["prompts"])
 
 
@@ -70,6 +94,14 @@ def load_prompt_gepa_slots(path: str | Path) -> dict[str, str] | None:
     if "gepa_slots" not in data:
         return None
     return validate_gepa_slots(data["gepa_slots"], path)
+
+
+def load_prompt_skillopt_skill(path: str | Path) -> str | None:
+    path = Path(path).expanduser()
+    data = _load_prompt_yaml(path)
+    if "skillopt_skill" not in data:
+        return None
+    return validate_skillopt_skill(data["skillopt_skill"], path)
 
 
 def apply_prompts(agent: dict, prompts: dict) -> dict:

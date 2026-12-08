@@ -1,0 +1,30 @@
+shuffle_seed: 42
+search_seeds: [42]
+ratios: [0.35, 0.20, 0.45]
+val_eval_limit: 16
+h3_panel_size: 24
+audit_tasks: 4
+seed_preset: strong
+agent_config: configs/agents/skillopt_swe.yaml
+model_config: configs/models/local_qwen35-4b.yaml
+optimizer:
+  model_config: configs/models/featherless_deepseek_v41_flash.yaml
+  output_retries: 2
+train:
+  num_epochs: 2
+  steps_per_epoch: 2
+  train_batch_size: 8
+  reflect_minibatch_size: 4
+  max_eval_calls: 128
+  max_cost_usd: null
+  learning_rate: 4
+  min_learning_rate: 2
+  lr_scheduler: cosine
+  failure_only: false
+  positive_criterion: binary_pass
+  use_rejected_buffer: true
+  max_rejected_history: 6
+  use_slow_update: true
+  use_meta_skill: true
+  use_protected_appendix: false
+  pre_gate_on_train: false

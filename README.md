@@ -1080,3 +1080,12 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 1. **研究定位修正**（更新此前将上下文管理与文档注入、RSI 并列为可选干预的表述）：`context_management`（实现仍位于中立模块池 `src/agent_research/optimizations/context_management.py`，经 `extensions` 在 `mini_swe` / `micro` 间复用）是所有真实推理 cell 中 **基础 Harness 的必要组件**，不是可关停的优化干预。
 2. **配置要求**：无扩展的 `mini_swe_harbor.yaml`（仍为 Harbor 单题/批量 CLI 的历史默认 `--agent-config`）与裸 `micro.yaml` 仅用于离线脚本 smoke 及底层循环测试；真实模型单题、批量、RSI 与 GEPA 实验必须选用启用 `context_management` 的 agent 配置（如 `mini_swe.yaml`、`mini_swe_v2.yaml`、`spreadsheetbench_swe.yaml`、`gepa_swe.yaml`，或在 `micro` 上显式挂载 `context_management`），且所选模型配置声明的 `max_input_tokens + max_output_tokens`（留出分词误差余量）不得超过推理端点实际加载的上下文窗口（如 vLLM `--max-model-len`）。
 3. **API 上下文超限零容忍**：主循环、摘要请求、RSI 观察者/教练、GEPA 反思器等任何模型调用均不应出现 API 上下文超限拒绝或 `ContextWindowExceededError`。此类错误不在研究范围内，一旦发生按配置缺陷排查修复并重跑，不作为模型能力失分、配对差 Δ 或学习/反思语料。
+
+
+## 2026-12-08：引入 SkillOpt 上下文优化策略
+
+参考 Microsoft Research 开源项目 [microsoft/SkillOpt](https://github.com/microsoft/SkillOpt)（MIT License），新增与 GEPA 对齐的文本空间技能优化策略，用于研究小参数模型对单篇 Markdown 技能文档优化的收益（设计细节见 [SkillOpt 设计文档](docs/architecture/skillopt_context_optimization.md)）：
+
+- **纯标准库核心包 `src/skillopt/`**（零新增第三方依赖，`uv.lock` 保持不变）：实现受保护围栏（`SLOW_UPDATE` / `APPENDIX`）隔离的原子补丁（`insert_after`/`replace`/`delete`/`append`）、`constant`/`linear`/`cosine` 文本学习率衰减、错误/成功双分析师小批次反思（支持 `binary_pass` 与 `partial_progress` 分层）、错误优先分层补丁聚合、Rejected-Edit Buffer 负反馈记忆、Epoch 边界 Slow Update 与跨轮 Meta-Skill、以及严格验证门控和 `dose_0/half/full` + `best_skill.md` 持久化恢复。
+- **Harbor 桥接与三套 Harness 接入**：`src/agent_research/optimizations/skillopt_context/` 通过 `<agent_skill>` 常驻前缀（默认 `system`，可选 `instance`）零开销注入并记录完整出站曝光日志与压缩留存 Canary；同步接入 `mini_swe`、`micro`、`swe_agent` 及 Harbor ATIF 同步。
+- **同构对照配置与运行入口**：`configs/prompts/skillopt_swe{,_standard,_strong}.yaml` 与 GEPA 三档种子共用完全相同的最小模板骨架与 8,400 字符上限；`configs/experiments/skillopt_v1*.yaml` 与 `scripts/run_skillopt_experiment.py` 复用 `split_manifest.json` 簇切分、128 次评估预算与 §8.2 字典序配对指标；`run_harbor_task.py` 与 `run_benchmark.py` 新增 `--skillopt-skill` 支持直接加载 `best_skill.md` 做跨模型/跨 Harness 迁移评测。

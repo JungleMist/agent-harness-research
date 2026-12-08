@@ -83,6 +83,13 @@ class MicroAdapter:
             gepa = GepaContextRuntime(gepa_options)
             prompts = gepa.templates(prompts)
             options.update({k: prompts[k] for k in ("system_template","instance_template")})
+        skillopt = None
+        skillopt_options = extension_options(self.config, "skillopt_context")
+        if skillopt_options is not None:
+            from agent_research.optimizations.skillopt_context.injection import SkillOptContextRuntime
+            skillopt = SkillOptContextRuntime(skillopt_options)
+            prompts = skillopt.templates(prompts)
+            options.update({k: prompts[k] for k in ("system_template", "instance_template")})
         archive_observations = bool(context_options and context_options.get("observation_truncation", {}).get("enabled", False))
         task_vars = task_variables(prompts, task)
         budget = Budget(options.get("step_limit", 0), options.get("cost_limit", 0.0),
@@ -115,6 +122,7 @@ class MicroAdapter:
             context = ManagedContext(ContextManagementConfig.model_validate(context_options), prompts, transport,
                                      budget, input_limit(self.config["model"]))
         context.gepa = gepa
+        context.skillopt = skillopt
         parser = (SpreadsheetParser(tools, prompts.get("format_error_template"))
                   if ssb_tools or "format_error_template" in prompts else PlainParser())
         observer = PromptObserver(prompts) if "next_step_template" in prompts else PlainObserver()
@@ -135,5 +143,7 @@ class MicroAdapter:
                                                          and all(c.get("cost_available", False) for c in costs))
             if gepa:
                 loop.extra_info["gepa_context"] = {"exposure_log": gepa.log}
+            if skillopt:
+                loop.extra_info["skillopt_context"] = skillopt.serialize()
             data = loop.save()
         return result, data

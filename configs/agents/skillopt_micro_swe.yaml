@@ -1,0 +1,20 @@
+prompt_config: ../prompts/skillopt_swe.yaml
+agent:
+  step_limit: 50
+  cost_limit: 0
+  wall_time_limit_seconds: 3600
+  command_timeout_seconds: 120  # per command; Harbor environment: configs/environments/
+harness:
+  name: micro
+extensions:
+  - name: skillopt_context
+    placement: system
+  - name: context_management
+    last_n_observations: 3
+    context_compaction:
+      enabled: true
+      trigger_ratio: 0.8
+      recent_steps: 3
+      summary_max_tokens: 1200
+      summary_chunk_tokens: 12000
+  - name: ssb-tools

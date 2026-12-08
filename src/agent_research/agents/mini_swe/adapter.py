@@ -115,15 +115,29 @@ class MiniSweAdapter:
             from agent_research.optimizations.gepa_context.injection import GepaContextRuntime
             gepa = GepaContextRuntime(gepa_options)
             prompts = gepa.templates(prompts)
+        skillopt = None
+        skillopt_options = extension_options(self.config, "skillopt_context")
+        if skillopt_options is not None:
+            from agent_research.optimizations.skillopt_context.injection import SkillOptContextRuntime
+            skillopt = SkillOptContextRuntime(skillopt_options)
+            prompts = skillopt.templates(prompts)
         archive_observations = bool(context_options and context_options.get("observation_truncation", {}).get("enabled", False))
         task_vars = task_variables(prompts, task)
         extra_model = {"max_output_tokens": self.config["model"].get("max_output_tokens")}
-        composed = context_options is not None or ssb_tools or "next_step_template" in prompts or "format_error_template" in prompts
+        composed = (
+            context_options is not None
+            or ssb_tools
+            or skillopt is not None
+            or "next_step_template" in prompts
+            or "format_error_template" in prompts
+        )
         agent_class = DefaultAgent
         if composed:
             from agent_research.agents.mini_swe.extensions import ComposedModel, ContextAgent, ScriptedComposedModel
 
-            extra_model.update(gepa=gepa, context_options=context_options, ssb_tools=ssb_tools, prompts=prompts)
+            extra_model.update(
+                gepa=gepa, skillopt=skillopt, context_options=context_options, ssb_tools=ssb_tools, prompts=prompts
+            )
             if context_options is not None:
                 extra_model["max_input_tokens"] = self.config["model"].get("max_input_tokens")
                 agent_class = ContextAgent
@@ -149,7 +163,7 @@ class MiniSweAdapter:
                 retry_config=transport["retry"],
                 wall_time_limit=self.config["agent"].get("wall_time_limit_seconds", 0), **extra_model)
         agent_options = dict(self.config["agent"], output_path=output)
-        if gepa:
+        if gepa or skillopt:
             agent_options.update({k: prompts[k] for k in ("system_template", "instance_template")})
         reminders = agent_options.pop("coach_output_retries", None)
         if reminders is not None:

@@ -24,13 +24,14 @@ from agent_research.tools.function_calls import ParseError, parse_function_call
 
 
 class ComposedModel(CredentialSafeLitellmModel):
-    def __init__(self, *, gepa=None, context_options=None, ssb_tools=False, prompts=None, max_input_tokens=None, **kwargs):
+    def __init__(self, *, gepa=None, skillopt=None, context_options=None, ssb_tools=False, prompts=None, max_input_tokens=None, **kwargs):
         super().__init__(**kwargs)
         self.tools = [deepcopy(BASH_TOOL)]
         if ssb_tools:
             from agent_research.tools.spreadsheet import tool_schemas
             self.tools = tool_schemas(BASH_TOOL)
         self.gepa = gepa
+        self.skillopt = skillopt
         self.ssb_tools = ssb_tools
         self.prompts = deepcopy(prompts or {})
         self.max_input_tokens = max_input_tokens
@@ -90,6 +91,8 @@ class ComposedModel(CredentialSafeLitellmModel):
     def prepare_context(self, messages):
         if self.gepa:
             self.gepa.before_prepare(messages)
+        if self.skillopt:
+            self.skillopt.before_prepare(messages)
         return self.pipeline.prepare(messages) if self.pipeline else messages
 
     def query(self, messages, **kwargs):
@@ -98,13 +101,20 @@ class ComposedModel(CredentialSafeLitellmModel):
                 self.gepa.before_prepare(messages)
                 messages = self.gepa.outbound(messages)
                 self.gepa.audit(self._prepare_messages_for_api(messages))
+            if self.skillopt:
+                self.skillopt.before_prepare(messages)
+                messages = self.skillopt.outbound(messages)
+                self.skillopt.audit(self._prepare_messages_for_api(messages))
             return super().query(messages, **kwargs)
         current = messages
         for attempt in range(2):
             outbound = self.gepa.outbound(current) if self.gepa else current
+            outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
             prepared = self._prepare_messages_for_api(outbound)
             if self.gepa:
                 self.gepa.audit(prepared)
+            if self.skillopt:
+                self.skillopt.audit(prepared)
             self.context_requests.append(self.pipeline.request_record(current, prepared, bool(attempt), self.count_tokens(outbound)))
             try:
                 return super().query(outbound, **kwargs)
@@ -139,6 +149,8 @@ class ComposedModel(CredentialSafeLitellmModel):
         result = super().serialize()
         if self.gepa:
             result["info"]["gepa_context"] = {"exposure_log": self.gepa.log}
+        if self.skillopt:
+            result["info"]["skillopt_context"] = self.skillopt.serialize()
         if self.pipeline:
             result["info"]["context_management"] = {
                 "configuration": self.context_options.model_dump(),
