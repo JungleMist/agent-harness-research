@@ -32,7 +32,14 @@ class SlotSpec:
     forbidden_markers: tuple = DEFAULT_FORBIDDEN_MARKERS
 
 
-SPECS = tuple(SlotSpec(name, 1600 if name == "task_framing" else 800) for name in SLOT_NAMES)
+SLOT_MAX_CHARS = {
+    "system_role": 1200,
+    "task_framing": 3600,
+    "tool_error_recovery": 1200,
+    "format_recovery": 1200,
+    "turn_state_reminder": 1200,
+}
+SPECS = tuple(SlotSpec(name, SLOT_MAX_CHARS[name]) for name in SLOT_NAMES)
 
 
 @dataclass(frozen=True)

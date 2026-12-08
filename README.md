@@ -1054,3 +1054,13 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 ## 2026-12-07：InstructExcel 单操作与 SpreadsheetBench v1 跨用例任务
 
 两套本地数据通过原有 Harbor 单题、批量和轨迹导出入口运行。InstructExcel 的派生子集提交编辑后的工作簿；SpreadsheetBench v1 每题提交一个脚本，在多个输入上复用。数据准备、离线工作簿缓存、评分边界、工程验收和独立 pilot 见[移植与运行说明](docs/data_preparation/workbook_benchmarks.md)。
+
+## 2026-12-07：GEPA 三档初始种子（Weak / Standard / Strong Seed）
+
+为支持 4B 模型在 GEPA 中的“从零优化 / 标准基线 / 优化空间”三组对照，在共用 `configs/prompts/gepa_swe.yaml` 固定占位符骨架的基础上新增两套可优化五槽种子配置，并统一将五槽字符上限设为 `task_framing: 3600`、其余各槽 `1200`：
+
+- **Weak Seed（`weak`）**：`configs/prompts/gepa_swe.yaml`（原极简五槽提示不变，保持默认与既有 `c0` 哈希兼容）；
+- **Standard Seed（`standard`）**：`configs/prompts/gepa_swe_standard.yaml`（明确单工具调用、输入输出路径与无关单元格保护协议、四步工作流及错误/格式恢复，对应实验配置 `configs/experiments/gepa_v1_qwen4b_featherless_standard.yaml`）；
+- **Strong Seed（`strong`）**：`configs/prompts/gepa_swe_strong.yaml`（细化五步工作流、`view_xlsx`/`bash`/`submit` 参数说明、通用 `openpyxl` 示例、LibreOffice 重算验证策略及分故障恢复，对应 `configs/experiments/gepa_v1_qwen4b_featherless_strong.yaml`）。
+
+可通过实验配置中的 `seed_preset`、`scripts/run_gepa_experiment.py --seed-preset {weak,standard,strong}`、agent 扩展 `gepa_context.seed_preset` 或 `--prompt-config` 切换；详见 [GEPA 设计文档第 8.3 节](docs/architecture/gepa_context_optimization.md#83-三档初始种子weak--standard--strong-seed2026-12-07)。

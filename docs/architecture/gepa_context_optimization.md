@@ -118,3 +118,19 @@ SpreadsheetBench-2 的二值 `reward` 要求所有目标单元格完全正确，
 Harbor 的工作簿采集与 verifier 可用性由实验前的一次性 oracle 验证负责。GEPA 保留提示曝光 canary。真实基线只需一条可评分轨迹同时具有模型调用、可判明的终止与交付结果，以及角色和任务提示的完整曝光。零交付允许准入，时机提醒曝光题数单列诊断。
 
 训练反思、配对门槛、验证选择和留出比较统一先看二值 reward，再看修改与回归准确率的算术均值。已确认缺失或无效的输出三项计零。基础设施失败直接排除，不重试，不进入反思或指标分母。训练门槛使用所有父子共同可评分的题，验证候选池使用共同可评分面板，留出效应按两臂或四臂共同可评分题计算。仍记录派发数与实际搜索成本。配对胜负按两项分数依次比较，分别报告两项指标的百分点差与工作簇区间。
+
+### 8.3 三档初始种子（Weak / Standard / Strong Seed，2026-12-07）
+
+为在 4B 等小参数任务模型上同时测量“从零优化能力”、“标准工作流基线”和“强引导下的进一步优化空间”，GEPA 五槽初始文本 $C_0$ 现提供三档预设，三者共用完全一致的固定占位符骨架 `prompts:`（`system_template`、`instance_template` 及观测/错误渲染模板），全部可写指导文本均置于 `gepa_slots:` 的五个可优化槽位中：
+
+| Seed | 配置文件 | 内容 | 实验目的 |
+|---|---|---|---|
+| `weak`（Weak Seed） | `configs/prompts/gepa_swe.yaml` | 原始极简五槽文本 | 测量从零优化的能力 |
+| `standard`（Standard Seed） | `configs/prompts/gepa_swe_standard.yaml` | 明确单工具调用协议、输入输出保留约定、四步工作流与结构化错误/格式恢复 | 作为主要实验基线 |
+| `strong`（Strong Seed） | `configs/prompts/gepa_swe_strong.yaml` | 五步工作流、`view_xlsx`/`bash`/`submit` 参数规范、通用示例、多点验证策略与分场景恢复 | 测量进一步优化的空间 |
+
+- **统一字符上限（`src/gepa/types.py:SPECS`）**：三档种子共享同一组槽位字符预算：`task_framing` 上限 3600 字符，其余四个槽位（`system_role`、`tool_error_recovery`、`format_recovery`、`turn_state_reminder`）上限 1200 字符，确保 Weak / Standard / Strong 在同一优化容量约束下可比，且 Strong Seed 仍保留充足的反思改写余量。
+- **选择方式**：
+  1. 实验配置：`seed_preset: weak | standard | strong`（4B 配套配置见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`、`gepa_v1_qwen4b_featherless_standard.yaml`、`gepa_v1_qwen4b_featherless_strong.yaml`）；
+  2. CLI 覆盖：`scripts/run_gepa_experiment.py --seed-preset {weak,standard,strong}`（`--resume` 会校验与 `run_protocol.json` 记录一致）；
+  3. 通用运行入口与 agent 配置：`--prompt-config configs/prompts/gepa_swe_{standard,strong}.yaml`，或在 `extensions` 的 `gepa_context` 项中设置 `seed_preset`。

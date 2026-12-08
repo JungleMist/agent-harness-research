@@ -30,8 +30,11 @@ C0 = Candidate("c0", dict.fromkeys(SLOT_NAMES, "x"))
 
 
 def test_validation():
-    for value in ("", "a" * 801, "</state_reminder>"):
+    assert validate(dict(C0.slots, system_role="a" * 1200))[0]
+    assert validate(dict(C0.slots, task_framing="a" * 3600))[0]
+    for value in ("", "a" * 1201, "</state_reminder>"):
         assert not validate(dict(C0.slots, system_role=value))[0]
+    assert not validate(dict(C0.slots, task_framing="a" * 3601))[0]
     assert not validate(dict(C0.slots, system_role="y"), parent=C0, target_slots=["task_framing"])[0]
 
 

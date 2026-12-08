@@ -4,6 +4,7 @@ ratios: [0.35, 0.20, 0.45]
 val_eval_limit: 16
 h3_panel_size: 24
 audit_tasks: 4
+seed_preset: weak
 agent_config: configs/agents/gepa_swe.yaml
 timing_b_config: configs/agents/gepa_swe_timing_b.yaml
 model_config: configs/models/local_qwen35-4b.yaml

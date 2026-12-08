@@ -7,7 +7,13 @@ import yaml
 from agent_research.agents.registry import DEFAULT_HARNESS, EXTENSIONS, HARNESSES
 from agent_research.common.paths import ROOT
 from agent_research.common.llm import resolve_sampling_config
-from agent_research.prompts import TEMPLATE_FIELDS, apply_prompts, load_prompts, validate_prompts
+from agent_research.prompts import (
+    TEMPLATE_FIELDS,
+    apply_prompts,
+    load_prompt_gepa_slots,
+    load_prompts,
+    validate_prompts,
+)
 
 DEFAULT_AGENT_CONFIG = ROOT / "configs/agents/mini_swe.yaml"
 DEFAULT_HARBOR_AGENT_CONFIG = ROOT / "configs/agents/mini_swe_harbor.yaml"
@@ -143,23 +149,58 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
     else:
         sources["model"] = _source(agent_path, inline=True)
     config["model"].update(resolve_sampling_config(config["model"]))
+    gepa_ext = next((item for item in config["extensions"] if item["name"] == "gepa_context"), None)
+    preset = gepa_ext.get("seed_preset") if gepa_ext else None
+    preset_path = None
+    if preset is not None:
+        from agent_research.optimizations.gepa_context.manifest import seed_prompt_path
+        preset_path = seed_prompt_path(preset)
     configured_prompt = data.get("prompt_config")
     if configured_prompt is not None and (not isinstance(configured_prompt, str) or not configured_prompt.strip()):
         raise ValueError("agent config prompt_config must name a prompt YAML")
+    if configured_prompt is not None and preset_path is not None:
+        from agent_research.optimizations.gepa_context.manifest import preset_for_prompt_path
+        configured_resolved = (agent_path.parent / Path(configured_prompt).expanduser()).resolve()
+        if configured_resolved != preset_path and preset_for_prompt_path(configured_resolved) != "weak":
+            raise ValueError(
+                f"agent config prompt_config ({configured_prompt}) conflicts with gepa_context.seed_preset ({preset!r})"
+            )
     legacy_prompt, legacy_fill = legacy_prompt_defaults(data)
     inline = data.get("prompts") or {field: data["agent"][field] for field in TEMPLATE_FIELDS if field in data["agent"]}
     if prompt_config is not None or not TEMPLATE_FIELDS <= set(inline):
+        from agent_research.optimizations.gepa_context.manifest import preset_for_prompt_path
         default_prompt = legacy_prompt or DEFAULT_PROMPT_CONFIG
         if configured_prompt is not None:
             default_prompt = agent_path.parent / Path(configured_prompt).expanduser()
+        if prompt_config is None and preset_path is not None and (
+            configured_prompt is None or preset_for_prompt_path(default_prompt) == "weak"
+        ):
+            default_prompt = preset_path
         prompt_path = Path(prompt_config or default_prompt).expanduser().resolve()
         prompts = load_prompts(prompt_path)
+        prompt_slots = load_prompt_gepa_slots(prompt_path)
+        if prompt_slots is not None:
+            if gepa_ext is None:
+                raise ValueError("prompt config gepa_slots requires the gepa_context extension")
+            detected_preset = preset_for_prompt_path(prompt_path)
+            if prompt_config is not None or gepa_ext.get("slots") is None:
+                gepa_ext["slots"] = prompt_slots
+                if prompt_config is not None:
+                    if detected_preset is not None:
+                        gepa_ext["seed_preset"] = detected_preset
+                    else:
+                        gepa_ext.pop("seed_preset", None)
+                elif gepa_ext.get("seed_preset") is None and detected_preset is not None:
+                    gepa_ext["seed_preset"] = detected_preset
         if prompt_config is None:
             prompts |= inline
         sources["prompts"] = _source(prompt_path)
     else:
         prompts = inline
         sources["prompts"] = _source(agent_path, inline=True)
+    if gepa_ext is not None and gepa_ext.get("slots") is None:
+        from agent_research.optimizations.gepa_context.manifest import load_seed_slots
+        gepa_ext["slots"] = load_seed_slots(gepa_ext.get("seed_preset") or "weak")
     prompts = legacy_fill | prompts
     config["agent"] = apply_prompts(config["agent"], prompts)
     if set(prompts) - TEMPLATE_FIELDS:

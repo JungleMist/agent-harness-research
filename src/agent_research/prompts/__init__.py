@@ -37,12 +37,39 @@ def validate_prompts(prompts: dict) -> dict:
     return deepcopy(prompts)
 
 
+def validate_gepa_slots(slots: dict, path: str | Path | None = None) -> dict[str, str]:
+    from gepa.validation import validate
+
+    prefix = f"{path}: " if path is not None else ""
+    if not isinstance(slots, dict):
+        raise ValueError(f"{prefix}gepa_slots must be a mapping")
+    ok, reason = validate(slots)
+    if not ok:
+        raise ValueError(f"{prefix}invalid gepa_slots: {reason}")
+    return deepcopy(slots)
+
+
+def _load_prompt_yaml(path: Path) -> dict:
+    data = yaml.safe_load(path.read_text())
+    if not isinstance(data, dict) or "prompts" not in data or set(data) - {"prompts", "gepa_slots"}:
+        raise ValueError(f"{path}: prompt config requires a prompts mapping")
+    return data
+
+
 def load_prompts(path: str | Path) -> dict:
     path = Path(path).expanduser()
-    data = yaml.safe_load(path.read_text())
-    if not isinstance(data, dict) or set(data) != {"prompts"}:
-        raise ValueError(f"{path}: prompt config requires a prompts mapping")
+    data = _load_prompt_yaml(path)
+    if "gepa_slots" in data:
+        validate_gepa_slots(data["gepa_slots"], path)
     return validate_prompts(data["prompts"])
+
+
+def load_prompt_gepa_slots(path: str | Path) -> dict[str, str] | None:
+    path = Path(path).expanduser()
+    data = _load_prompt_yaml(path)
+    if "gepa_slots" not in data:
+        return None
+    return validate_gepa_slots(data["gepa_slots"], path)
 
 
 def apply_prompts(agent: dict, prompts: dict) -> dict:
