@@ -55,8 +55,12 @@ from repeated presentation. Native `extra.raw_output`, return codes and submissi
 remain unchanged; RSI can continue collecting errors from raw outputs.
 
 No LLM summarizer is added by this feature. Compaction retains its existing independent budget.
-Treat enabling truncation as a new experimental intervention: measure paired scores, model
-input tokens, extra reads, wall time, archive overhead and budget exhaustion together.
+Baseline `context_management` (outbound observation window plus compaction) is a required base-harness
+component enabled on both control (`mini_swe.yaml`) and treatment (`mini_swe_v2.yaml`) arms, and any
+API context-limit error is outside the research scope and must never occur on either arm. Evaluate
+enabling `observation_truncation` strictly as an incremental sub-policy within `context_management`
+(never against an unmanaged context): measure paired scores, model input tokens, extra reads,
+wall time, archive overhead and budget exhaustion together.
 
 ## Integration (2026-11-16)
 

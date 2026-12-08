@@ -8,11 +8,12 @@
 
 ## 研究定位：因子化的处理效应
 
-本项目研究 **agent harness 优化的处理效应如何随模型与基础 harness 变化**。模型与基础 harness 的组合构成一个实验单元（cell）。上下文管理、文档注入、RSI 经验复用，以及未来引入的每一种优化，都作为可独立启用的实验干预。核心问题是：在同一评测协议下，同一优化对不同 cell 的影响是否存在系统性差异？
+本项目研究 **agent harness 优化的处理效应如何随模型与基础 harness 变化**。模型与基础 harness 的组合构成一个实验单元（cell）。工具面扩展、文档注入、RSI 经验复用、GEPA 提示优化，以及未来引入的每一种优化，都作为可独立启用的实验干预。核心问题是：在同一评测协议下，同一优化对不同 cell 的影响是否存在系统性差异？
 
 - **先在 cell 内估计效应。** 对同一批任务比较启用优化与对应对照，计算配对差 Δ = 指标（处理）− 指标（对照）。固定其他实验条件，并明确优化组合下的对照组。例如，估计 B 在已有 A 时的增量效应，应比较 A+B 与 A。
 - **再比较不同 cell 的 Δ。** 绝对分数提供基线水平。跨模型或 harness 的处理效应比较使用各 cell 内的配对差，并报告不确定性、失败覆盖情况和实际成本。
 - **记录剂量并隔离状态。** 有迭代次数、强度或预算等剂量参数时，预先定义取值和对照，记录 Δ 随剂量的变化。有学习状态的优化从各自声明的初始状态出发，经验与产物只在所属实验内复用。
+- **上下文管理为 Harness 必要组件，API 上下文超限不在研究范围内。** `context_management` 属于构成有效基础 harness 的必要组件，不做“关闭上下文管理”的消融对照（比较可恢复观测截断或不同输入预算等子策略时，对照与处理两臂均须启用有效的上下文管理）。任何模型 API 上下文超限错误（context length / window exceeded 或 `ContextWindowExceededError`）均不在研究范围内，在任何有效实验中都不应该出现；一旦出现属于 harness 或模型预算配置缺陷，不得计入模型得分或配对差 Δ，须先修正配置并重跑。
 
 RSI 是这一研究设计的一个应用，详见 [RSI 研究提案](docs/architecture/rsi_self_improvement.md)。
 
@@ -1064,3 +1065,9 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 - **Strong Seed（`strong`）**：`configs/prompts/gepa_swe_strong.yaml`（细化五步工作流、`view_xlsx`/`bash`/`submit` 参数说明、通用 `openpyxl` 示例、LibreOffice 重算验证策略及分故障恢复，对应 `configs/experiments/gepa_v1_qwen4b_featherless_strong.yaml`）。
 
 可通过实验配置中的 `seed_preset`、`scripts/run_gepa_experiment.py --seed-preset {weak,standard,strong}`、agent 扩展 `gepa_context.seed_preset` 或 `--prompt-config` 切换；详见 [GEPA 设计文档第 8.3 节](docs/architecture/gepa_context_optimization.md#83-三档初始种子weak--standard--strong-seed2026-12-07)。
+
+## 2026-12-07：重新定位 context management 为 Harness 必要组件
+
+1. **研究定位修正**（更新此前将上下文管理与文档注入、RSI 并列为可选干预的表述）：`context_management`（实现仍位于中立模块池 `src/agent_research/optimizations/context_management.py`，经 `extensions` 在 `mini_swe` / `micro` 间复用）是所有真实推理 cell 中 **基础 Harness 的必要组件**，不是可关停的优化干预。
+2. **配置要求**：无扩展的 `mini_swe_harbor.yaml`（仍为 Harbor 单题/批量 CLI 的历史默认 `--agent-config`）与裸 `micro.yaml` 仅用于离线脚本 smoke 及底层循环测试；真实模型单题、批量、RSI 与 GEPA 实验必须选用启用 `context_management` 的 agent 配置（如 `mini_swe.yaml`、`mini_swe_v2.yaml`、`spreadsheetbench_swe.yaml`、`gepa_swe.yaml`，或在 `micro` 上显式挂载 `context_management`），且所选模型配置声明的 `max_input_tokens + max_output_tokens`（留出分词误差余量）不得超过推理端点实际加载的上下文窗口（如 vLLM `--max-model-len`）。
+3. **API 上下文超限零容忍**：主循环、摘要请求、RSI 观察者/教练、GEPA 反思器等任何模型调用均不应出现 API 上下文超限拒绝或 `ContextWindowExceededError`。此类错误不在研究范围内，一旦发生按配置缺陷排查修复并重跑，不作为模型能力失分、配对差 Δ 或学习/反思语料。

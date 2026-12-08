@@ -183,7 +183,7 @@ OPENAI_API_KEY=...
 补充：
 
 - `local_*` 配置里的 `"local"` 是本地服务占位 key，不是真实凭证。
-- 配置文件中的 `max_input_tokens` / `max_output_tokens` 是声明的预算，不是对端点实际容量的探测。
+- 配置文件中的 `max_input_tokens` / `max_output_tokens` 是声明的预算，不是对端点实际容量的探测。`context_management` 是所有真实推理的**基础 Harness 必要组件**，且**任何 API 上下文超限错误均不在研究范围内、绝不应出现**（2026-12-07 口径）：启动真实任务前，请核对所选 `--agent-config` 已启用 `context_management`（勿将仅用于 smoke 的 `mini_swe_harbor.yaml` 或裸 `micro.yaml` 用于真实多步评测），并确保 `max_input_tokens + max_output_tokens`（留出分词误差余量）不超过端点实际加载的上下文窗口（例如 vLLM `--max-model-len`）。
 - 真实运行要求模型支持 **bash/function calling**；不支持 tool call 的端点只能用于离线 smoke 或普通对话。
 - RSI 配置可能向本地端点发送 `enable_thinking` 或 vLLM reasoning 参数；远程通用 OpenAI 兼容端点未必支持，切到远程模型时先跑小规模 smoke。
 

@@ -44,7 +44,7 @@ scripts/run_spreadsheetbench_full.sh --dataset datasets/mini-dataset --dry-run
 - 命令超时（2026-11-04 起为 `agent.command_timeout_seconds`，旧写法 `environment.timeout` 仍可读取）正确传递到 Harbor 命令桥接，默认命令超时为 60 秒。
 - 工作簿从 `/mnt/spreadsheet_output` 收集到 trial 的 `artifacts/workbooks/`。
 - 正常提交、步数耗尽、任务时间耗尽均进入 verifier，评测已有输出。
-  API／基础设施异常单独记录，不伪装成模型得分。
+  API／基础设施异常单独记录，不伪装成模型得分。任何 API 上下文超限错误均不在研究范围内、绝不应出现（见文末 2026-12-07 节）。
   新转换任务的 `verifier/reward.json` 同时输出原二值 `reward`、
   `regression_accuracy` 与 `modification_accuracy`。二值 `reward` 仍用于通过判定，
   两项准确率直接沿用原评分器（保留四位小数，regression >= 0.998 归为 1.0）。
@@ -121,3 +121,8 @@ Python 批量入口将源文档复制到 config_snapshot/documentation，各子�
 ## 2026-12-07：工作簿单操作与跨用例脚本
 
 选择对应的本地任务目录，使用通用 Python dataset runner 及 `harbor_docker_submission.yaml`，按题收集 `artifacts/submission/`。InstructExcel 记录整题工作簿正确性。v1 每条指令仅运行一次 agent，脚本复用于本题全部用例，汇总 hard、soft 和原样复制对照。公式统一在 verifier 镜像中重算，基础设施异常从已评分分母中单列。交叉比较使用各自协议内的配对任务和指标。[数据准备与验证](docs/data_preparation/workbook_benchmarks.md)
+
+## 2026-12-07：context management 定位与 API 上下文超限边界
+
+- `context_management` 是所有真实模型单题与批量实验中**基础 Harness 的必要组件**，不做“关闭上下文管理”的对照。Harbor CLI 为兼容既有 smoke 仍保留 `mini_swe_harbor.yaml` 作为历史默认 `--agent-config`，因此真实推理评测必须显式选用启用 `context_management` 的 `--agent-config`（如 `mini_swe.yaml`、`mini_swe_v2.yaml`、`spreadsheetbench_swe.yaml`），并确保所选模型配置的 `max_input_tokens + max_output_tokens`（留出分词余量）不超过端点实际加载的上下文窗口。
+- 任何模型 API 上下文超限错误（context length / window exceeded 或 `ContextWindowExceededError`）均不在研究范围内，在有效实验中绝不应出现。一旦观测到此类错误，说明 harness 或模型上下文预算配置有误，须先修正配置并重跑，不得记为合法的模型评测结果。

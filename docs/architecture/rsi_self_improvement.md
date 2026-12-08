@@ -17,6 +17,8 @@
 3. **迭代次数 k 是剂量参数**，与 steps、wall-time 同类。Δ(k) 响应曲线本身是一级结果。
 4. 测量对象是 **Δ（同 cell 内 k 轮 vs k=0 的配对差）**，不是绝对分数。
 
+> 2026-12-07 修订：`optimizations/context_management.py` 已重新定位为基础 harness 的**必要组件**，不再与 RSI 并列为可关停的实验干预。真实模型 RSI 实验的被试 cell 必须选用启用 `context_management` 的 agent 配置（勿使用仅面向 smoke 的无扩展 `mini_swe_harbor.yaml` / 裸 `micro.yaml`），且被试主循环、摘要调用、L1 观察者与 L2 教练的所有模型请求均不得出现任何 API 上下文超限错误——该类错误不在研究范围内，一旦出现属于预算或配置缺陷，不得作为有效评测轨迹或进化输入。
+
 ## 1. 分层与已决事项
 
 ### 1.1 三层定义

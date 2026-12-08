@@ -155,3 +155,11 @@ with `ssb-tools` on the mini-SWE-agent harness. It explicitly selects the workbo
 including the original spreadsheet summary instruction. Archived `tools: bash_only` profiles
 remain readable through the legacy configuration translation. Compare tool effects with
 matching prompts, tool-call rules, budgets, data and context settings.
+
+**2026-12-07 positioning:** Across the repository, `context_management` is a required component of
+every real-inference base harness rather than an optional on/off ablation intervention. Always pair
+it with `model.max_input_tokens + max_output_tokens` calibrated within the served endpoint's
+actual context window so compaction triggers proactively; any API context-limit error or
+`ContextWindowExceededError` is outside the research scope and must never occur in valid runs
+(the fork-ported post-rejection emergency shrink is solely a last-resort safeguard for tokenizer
+estimation drift).

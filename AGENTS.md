@@ -10,7 +10,10 @@ Research scaffold for studying agent-harness optimizations around a pinned basel
 
 ## Research principle: factorial treatment effects
 
-The research question is how the treatment effect of an agent-harness optimization varies across models and base harnesses. A cell is a model × base harness combination. Treat every current and future optimization as a separately selectable intervention, including context management, documentation injection, and RSI lesson reuse.
+The research question is how the treatment effect of an agent-harness optimization varies across models and base harnesses. A cell is a model × base harness combination. Treat every current and future optimization as a separately selectable intervention, including domain toolsets, documentation injection, RSI lesson reuse, and GEPA prompt optimization.
+
+- `context_management` is a **required component of the base harness** for every real-inference cell, not an optional on/off optimization intervention (sub-policy comparisons such as `observation_truncation` or input budget levels must still keep working `context_management` enabled on both control and treatment arms).
+- **Any API context-limit / context-window overflow error** (provider context-length rejection or `ContextWindowExceededError`) is **outside the research scope and must never occur**; treat any occurrence as a harness or model-budget misconfiguration to fix and rerun, never as a valid model score or failure-mode signal.
 
 - Design the within-cell control first. Compare treatment and control on the same task IDs under the same evaluation protocol, holding other factors fixed. Estimate the paired difference Δ = metric(treatment) − metric(control). When estimating the incremental effect of B in the presence of A, compare A+B with A.
 - Compare the resulting Δ values across cells. Keep absolute scores as baseline context and report uncertainty, scoring coverage, failures, and actual resource use alongside effects.
@@ -189,11 +192,7 @@ source hashes remain provenance only. Dry-run writes nothing. The shell launcher
 
 ## Independent tools and context management
 
-`mini_swe.yaml` selects native Bash, generic prompts and the independent `context_management`
-extension. `spreadsheetbench_swe.yaml` uses the same context extension and adds `ssb-tools`
-for `view_xlsx` and `submit`. Select its spreadsheet prompts with the profile's `prompt_config`.
-`mini_swe_harbor.yaml` is the extension-free profile for Harbor integration smoke.
-Keep tool availability, context policy and prompt selection independently configurable.
+`context_management` is decoupled from `ssb-tools` in code so both native-Bash (`mini_swe.yaml`, `mini_swe_v2.yaml`) and `ssb-tools` (`spreadsheetbench_swe.yaml`, `gepa_swe.yaml`) profiles share it across `mini_swe` and `micro`, while serving as a **required base-harness component for all real-inference runs**. `spreadsheetbench_swe.yaml` adds `ssb-tools` for `view_xlsx` and `submit` and selects its spreadsheet prompts with `prompt_config`. Extension-free `mini_swe_harbor.yaml` (still the legacy Harbor CLI default) and bare `micro.yaml` are strictly for offline/scripted Harbor integration smoke or loop-level tests; real-model trials must explicitly pass a `context_management`-enabled profile. Keep tool availability, context sub-policy, and prompt selection independently configurable while keeping `context_management` active in every real run.
 
 ## Harness modularization (2026-11-03)
 
@@ -292,3 +291,7 @@ Observer formatting/schema failures use bounded output retries and preserve raw 
 ## Observation truncation integration (2026-11-16)
 
 context_management.observation_truncation is implemented in the main project and remains disabled when omitted. Preserve full task-local outputs and raw trajectory data; truncate outbound tool messages only. See docs/architecture/observation_truncation.md.
+
+## Context management repositioning (2026-12-07)
+
+`context_management` is a required component of the base harness across all real-inference experiments, not an optional ablation variable (extension-free `mini_swe_harbor.yaml` and bare `micro.yaml` remain strictly for offline/scripted smoke or loop-level tests). For every real-model run, `model.max_input_tokens + model.max_output_tokens` (leaving tokenizer headroom) must fit within the endpoint's actual served context window (e.g., vLLM `--max-model-len`). Any API context-limit / context-window overflow error (provider rejection or `ContextWindowExceededError`) across subject, summary, RSI observer/coach, or GEPA reflector calls is outside the research scope and must never appear; fix the configuration and rerun rather than treating it as a valid outcome.
