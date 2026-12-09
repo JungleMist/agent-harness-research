@@ -1,0 +1,23 @@
+# InstructExcel cell: strong seed, same controls as the completed weak-seed run.
+shuffle_seed: 42
+search_seeds: [42]
+ratios: [0.35, 0.20, 0.45]
+val_eval_limit: 16
+h3_panel_size: 24
+audit_tasks: 4
+seed_preset: strong
+agent_config: configs/agents/gepa_swe.yaml
+timing_b_config: configs/agents/gepa_swe_timing_b.yaml
+model_config: configs/models/local_qwen35-4b-8000.yaml
+environment_config: configs/environments/harbor_docker_submission.yaml
+reflector:
+  model_config: configs/models/featherless_deepseek_v41_flash.yaml
+  output_retries: 2
+search:
+  max_candidates: 8
+  max_eval_calls: 128
+  minibatch_size: 4
+  max_cost_usd: null
+  enable_merge: true
+  update_mode: targeted
+  feedback_mode: trajectory
