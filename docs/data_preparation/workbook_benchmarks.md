@@ -25,6 +25,8 @@ v1 默认读取 checkout 的 `data/spreadsheetbench_912_v0.1.tar.gz`，也可指
 
 两套数据复用 v2 的共享镜像，每套生成目录均含构建上下文。镜像缺失时，可通过 `.venv/bin/python scripts/build_spreadsheetbench_image.py --tasks-dir datasets/spreadsheetbench-v1` 构建一次。v1 验证器使用 LibreOffice 7.0.4.2 和支持 Landlock ABI 3 的 Linux 容器内核。本次 Docker Desktop 实测 ABI 为 6；服务器内核需独立验证。
 
+v1 试跑前，在目标 Docker 配置上运行 Oracle，验证容器可使用 Landlock。若内核或 seccomp 阻止隔离初始化，验证器终止并保留基础设施错误。更新源码后重新生成任务目录，生成目录内的验证器是转换时复制的快照。
+
 ```bash
 .venv/bin/python scripts/run_benchmark.py --dataset datasets/spreadsheetbench-v1 \
   --agent-config configs/agents/mini_swe.yaml --model-config configs/models/local_qwen35-4b.yaml \

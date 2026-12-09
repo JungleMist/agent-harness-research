@@ -2,9 +2,8 @@
 import argparse
 import importlib.util
 import json
-import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from random import Random
 from statistics import mean
@@ -43,6 +42,11 @@ def load_c4():
     raise ValueError("Prior B search has no c4 candidate")
 
 
+def profile_hashes():
+    return {str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
+            for path in (MODEL, ENVIRONMENT, *AGENTS.values())}
+
+
 def build_plan():
     split = read(SPLIT)
     c0 = Candidate("c0", dict(SEED))
@@ -66,7 +70,8 @@ def build_plan():
                 ))
     if len(rows) != 192 or len({r["execution_id"] for r in rows}) != 192:
         raise ValueError("Expected 192 distinct fixed-text executions")
-    return dict(plan_seed=PLAN_SEED, c0=c0.record(), c4=c4.record(),
+    return dict(plan_seed=PLAN_SEED, split_sha256=digest(split), profile_sha256=profile_hashes(),
+                c0=c0.record(), c4=c4.record(),
                 tasks={t: split["tasks"][t] for t in tasks}, rows=rows)
 
 
@@ -78,45 +83,42 @@ def calibration_module():
     return module
 
 
-def execute_one(row, plan, calibration):
-    scan = H3_DIR / "executions" / row["execution_id"]
-    ledger_path = scan / "ledger.json"
-    if ledger_path.exists():
-        ledger = read(ledger_path)
-        if ledger.get("result") is not None:
-            return ledger
-    else:
-        ledger = dict(row, attempts=[], result=None)
-    candidate = Candidate.load(plan["c0"] if row["candidate"] == "c0" else plan["c4"])
-    attempt = dict(attempt=len(ledger["attempts"]) + 1, status="running", error=None)
-    ledger["attempts"].append(attempt)
-    (scan).mkdir(parents=True, exist_ok=True)
-    ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
-    try:
+def execute_one(row, plan, calibration, output, split, max_attempts):
+    scan = output / "executions" / row["execution_id"]
+    candidate = Candidate.load(plan[row["candidate"]])
+    if candidate.sha256 != row["candidate_sha256"]:
+        raise ValueError(f"Plan candidate does not match {row['execution_id']}")
+
+    def evaluate(attempt_dir):
         evaluator = HarborGepaEvaluator(
-            DATASET, scan / "trials", read(SPLIT), AGENTS[row["mechanism"]], MODEL,
+            DATASET, attempt_dir / "trials", split, AGENTS[row["mechanism"]], MODEL,
             workers=1, smoke=False, environment=ENVIRONMENT,
             execution_id=row["execution_id"], evaluation_seed=row["evaluation_seed"],
         )
-        scores = evaluator.evaluate(candidate, [row["task"]], stage="h3_fixed",
-                                    seed=row["evaluation_seed"])
-        score = scores[0].score
-        attempt.update(status="completed" if score.status == "completed" else "infra_failed",
-                       score=calibration.score_record(score),
-                       artifacts=calibration.extract_record("ssb2", scan))
-        ledger["result"] = attempt["score"] if score.status == "completed" else None
-    except Exception as error:
-        attempt.update(status="infra_failed", error=f"{type(error).__name__}: {error}")
-    ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
-    return ledger
+        return evaluator.evaluate(candidate, [row["task"]], stage="h3_fixed",
+                                  seed=row["evaluation_seed"])[0].score
+
+    return calibration.finish_execution(
+        lambda: calibration.run_attempt(row, scan, "ssb2", evaluate, max_attempts=max_attempts),
+        max_attempts,
+    )
 
 
-def execute(plan, workers):
+def execute(plan, workers, calibration, output, max_attempts):
     load_dotenv(ROOT / ".env")
-    calibration = calibration_module()
-    rows = plan["rows"]
+    split = read(SPLIT)
+    if digest(split) != plan["split_sha256"] or profile_hashes() != plan["profile_sha256"]:
+        raise ValueError("H3 evaluation split or profiles changed")
+    blocks = {task: [] for task in plan["tasks"]}
+    for row in plan["rows"]:
+        blocks[row["task"]].append(row)
+
+    def run_block(rows):
+        for row in sorted(rows, key=lambda row: (row["repeat"], row["order_within_task"])):
+            execute_one(row, plan, calibration, output, split, max_attempts)
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(lambda row: execute_one(row, plan, calibration), rows))
+        list(pool.map(run_block, blocks.values()))
 
 
 def score_for(ledger, metric):
@@ -159,11 +161,11 @@ def bootstrap_interaction(tasks, clusters, seed=42, replicates=10000):
     return [quantile(values, 0.025), quantile(values, 0.975)]
 
 
-def report(plan):
+def report(plan, calibration, output):
     ledgers = []
     for row in plan["rows"]:
-        path = H3_DIR / "executions" / row["execution_id"] / "ledger.json"
-        ledgers.append(read(path) if path.exists() else dict(row, attempts=[], result=None))
+        path = output / "executions" / row["execution_id"] / "ledger.json"
+        ledgers.append(calibration.read_ledger(path, row))
     completed = [row for row in ledgers if row.get("result") is not None]
     metrics = ("reward", "modification_accuracy", "regression_accuracy")
     per_task = {}
@@ -174,23 +176,23 @@ def report(plan):
         entry = {}
         for arm in ("A_c0", "A_c4", "B_c0", "B_c4"):
             entry[arm] = {metric: arm_mean(rows, arm, metric) for metric in metrics}
-        a = entry
-        if all(a[arm]["reward"] is not None for arm in ("A_c0", "A_c4", "B_c0", "B_c4")):
-            entry["interaction_reward"] = ((a["B_c4"]["reward"] - a["B_c0"]["reward"])
-                                           - (a["A_c4"]["reward"] - a["A_c0"]["reward"]))
-        if all(a[arm]["modification_accuracy"] is not None and a[arm]["regression_accuracy"] is not None
-               for arm in ("A_c0", "A_c4", "B_c0", "B_c4")):
-            def cont(arm):
-                return (a[arm]["modification_accuracy"] + a[arm]["regression_accuracy"]) / 2
-            entry["interaction_continuous"] = ((cont("B_c4") - cont("B_c0"))
-                                               - (cont("A_c4") - cont("A_c0")))
         per_task[task] = entry
     clusters = {t: plan["tasks"][t]["cluster_id"] for t in per_task}
+    contrasts = {
+        "interaction_reward": "reward",
+        "interaction_continuous": "continuous_mean",
+        "interaction_modification": "modification_accuracy",
+        "interaction_regression": "regression_accuracy",
+    }
+    weights = {"A_c0": 1, "A_c4": -1, "B_c0": -1, "B_c4": 1}
+    matched = [dict(row, arm=row["mechanism"] + "_" + row["candidate"]) for row in completed]
     summary = {}
-    for metric in ("interaction_reward", "interaction_continuous"):
-        values = {t: row[metric] for t, row in per_task.items() if row.get(metric) is not None}
-        summary[metric] = dict(
-            tasks=len(values),
+    for label, metric in contrasts.items():
+        values, repeats = calibration.paired_contrast(matched, weights, metric)
+        for task, value in values.items():
+            per_task[task][label] = value
+        summary[label] = dict(
+            tasks=len(values), paired_repeats=repeats, clusters=len({clusters[t] for t in values}),
             mean_pp=100 * mean(values.values()) if values else None,
             interval_pp=[100 * x for x in bootstrap_interaction(values, clusters)] if values else None,
         )
@@ -251,7 +253,7 @@ def report(plan):
         c4_source=dict(path=str(PRIOR_B.relative_to(ROOT)), sha256=plan["c4"]["sha256"],
                        note="c4 is the prior B-search candidate; its text selection is historical."),
     )
-    out = H3_DIR / "fixed_text_report.json"
+    out = output / "fixed_text_report.json"
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(dict(completed=payload["completed"], infrastructure_missing=payload["infrastructure_missing"],
                           summary=summary), indent=2))
@@ -263,19 +265,27 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--plan-file", type=Path, default=H3_DIR / "plan.json")
+    parser.add_argument("--run-dir", type=Path, default=H3_DIR)
+    parser.add_argument("--plan-file", type=Path)
+    parser.add_argument("--max-attempts", type=int, default=2)
     args = parser.parse_args()
+    if min(args.workers, args.max_attempts) < 1:
+        parser.error("workers and max-attempts must be positive")
+    output = args.run_dir.resolve()
+    calibration = calibration_module()
+    plan = calibration.lock_plan(output / "plan.json", build_plan() if args.plan else
+                                 read(args.plan_file) if args.plan_file else None)
+    candidates = {key: Candidate.load(plan[key]).sha256 for key in ("c0", "c4")}
+    if any(candidates[row["candidate"]] != row["candidate_sha256"] for row in plan["rows"]):
+        raise ValueError("A fixed-text execution row does not match its planned candidate")
     if args.plan:
-        plan = build_plan()
-        args.plan_file.parent.mkdir(parents=True, exist_ok=True)
-        args.plan_file.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
+        if args.plan_file:
+            calibration.lock_plan(args.plan_file.resolve(), plan)
         print(json.dumps(dict(rows=len(plan["rows"]), sha256=sha(plan)), indent=2))
-        return
-    plan = read(args.plan_file) if args.plan_file.exists() else build_plan()
     if args.execute:
-        execute(plan, args.workers)
+        execute(plan, args.workers, calibration, output, args.max_attempts)
     if args.report:
-        report(plan)
+        report(plan, calibration, output)
 
 
 if __name__ == "__main__":

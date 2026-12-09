@@ -80,7 +80,8 @@ def select_office(split):
     )
 
 
-def plan(dataset, rows, candidate, mechanism, protocol, split_source, split_sha256):
+def plan(dataset, rows, candidate, mechanism, protocol, split_source, split_sha256,
+         evaluation_seed=42):
     plan_rows = []
     for block, row in enumerate(rows):
         order = REPS if block < 4 else tuple(reversed(REPS))
@@ -101,7 +102,8 @@ def plan(dataset, rows, candidate, mechanism, protocol, split_source, split_sha2
                     arm="C0",
                     mechanism=mechanism,
                     scoring_protocol=protocol,
-                    evaluation_seed=42,
+                    evaluation_seed=evaluation_seed,
+                    sampling_protocol="request_seed_v1" if evaluation_seed is not None else "unseeded_v1",
                     candidate_id=candidate["id"],
                     candidate_sha256=candidate["sha256"],
                     split_source=str(split_source),
@@ -137,7 +139,8 @@ def build(args):
     ssb_sha, office_sha = file_sha256(ssb_path), file_sha256(office_path)
     rows = (
         plan("ssb2", ssb_rows, ssb_candidate, "B:after_first_bash", "P-SSB-1", ssb_path, ssb_sha)
-        + plan("office", office_rows, office_candidate, "after_first_bash", "P-OFF-1", office_path, office_sha)
+        + plan("office", office_rows, office_candidate, "after_first_bash", "P-OFF-1", office_path,
+               office_sha, evaluation_seed=None if getattr(args, "office_unseeded", False) else 42)
     )
     if len(rows) != 32 or len({row["execution_id"] for row in rows}) != 32:
         raise ValueError("Calibration plan must contain 32 distinct execution IDs")
@@ -177,13 +180,20 @@ def main():
     parser.add_argument("--office-split", type=Path,
                         default=ROOT / "results/gepa-office-qwen4b-featherless/split.json")
     parser.add_argument("--summary", action="store_true", help="print counts and integrity checks")
+    parser.add_argument("--office-unseeded", action="store_true")
     parser.add_argument("--write", type=Path, help="write the plan JSON (no execution)")
     args = parser.parse_args()
     manifest = build(args)
     if args.write:
         manifest["manifest_sha256"] = digest(manifest)
         args.write.parent.mkdir(parents=True, exist_ok=True)
-        args.write.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        try:
+            with args.write.open("x") as output:
+                json.dump(manifest, output, ensure_ascii=False, indent=2)
+                output.write("\n")
+        except FileExistsError:
+            if json.loads(args.write.read_text()) != manifest:
+                parser.error("Calibration plan changed. Choose a fresh output directory.")
     print(json.dumps(summary(manifest) if args.summary else manifest["executions"],
                      ensure_ascii=False, indent=2))
 

@@ -37,6 +37,7 @@ def load_run(path):
                 candidate=record["candidate"]["id"],
                 candidate_sha256=record["candidate"]["sha256"],
                 billed_task_evaluations=record["billed_task_evaluations"],
+                observed_at=record.get("observed_at"),
             )
     return dict(
         path=str(path),
@@ -105,7 +106,15 @@ def checkpoint_candidate(run, checkpoint):
     if checkpoint == "end":
         return run["locked"]["id"]
     record = run["checkpoints"].get(str(checkpoint))
-    return record["candidate"] if record else run["locked"]["id"]
+    if record and (checkpoint == 0 or record["observed_at"] is not None):
+        return record["candidate"]
+    return None
+
+
+def paired_tasks(left, right, *metrics):
+    return {task for task in left.keys() & right.keys()
+            if all(left[task].get(metric) is not None and right[task].get(metric) is not None
+                   for metric in metrics)}
 
 
 def main():
@@ -140,15 +149,19 @@ def main():
         for budget in args.budgets + ["end"]:
             tc = checkpoint_candidate(targeted, budget)
             wc = checkpoint_candidate(whole, budget)
-            t_tasks = set(targeted["matrix"].get(tc, {}))
-            w_tasks = set(whole["matrix"].get(wc, {}))
-            common = t_tasks & w_tasks
+            left = targeted["matrix"].get(tc, {})
+            right = whole["matrix"].get(wc, {})
+            common = paired_tasks(left, right, metric)
+            continuous = paired_tasks(left, right, "modification_accuracy", "regression_accuracy")
             tm = metric_mean(targeted["matrix"], tc, metric, common)
             wm = metric_mean(whole["matrix"], wc, metric, common)
-            tcm = continuous_mean(targeted["matrix"], tc, common)
-            wcm = continuous_mean(whole["matrix"], wc, common)
+            tcm = continuous_mean(targeted["matrix"], tc, continuous)
+            wcm = continuous_mean(whole["matrix"], wc, continuous)
             per_budget[str(budget)] = dict(
                 targeted_candidate=tc, whole_candidate=wc, common_tasks=len(common),
+                common_continuous_tasks=len(continuous),
+                targeted_billed=targeted["checkpoints"].get(str(budget), {}).get("billed_task_evaluations"),
+                whole_billed=whole["checkpoints"].get(str(budget), {}).get("billed_task_evaluations"),
                 targeted_mean=tm, whole_mean=wm,
                 targeted_minus_whole_pp=None if tm is None or wm is None else 100 * (tm - wm),
                 targeted_continuous=tcm, whole_continuous=wcm,

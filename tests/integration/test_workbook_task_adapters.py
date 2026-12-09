@@ -229,3 +229,19 @@ def test_recalculation_preserves_sheet_identity(tmp_path):
     book.save(refreshed)
     with pytest.raises(ValueError, match="Cannot map sheets"):
         recalculated_ranges(source, refreshed, [("sheet1", "A1")])
+
+def test_v1_requires_landlock_when_kernel_or_container_denies_it(monkeypatch):
+    import ctypes
+    import errno
+
+    from agent_research.benchmarks.adapters.workbook_tasks import case_sandbox
+
+    class Libc:
+        def syscall(self, *_args):
+            ctypes.set_errno(errno.EPERM)
+            return -1
+
+    monkeypatch.setattr(case_sandbox.ctypes, "CDLL", lambda *_args, **_kwargs: Libc())
+    with pytest.raises(OSError, match="Landlock ABI probe failed") as error:
+        case_sandbox.require_landlock()
+    assert error.value.errno == errno.EPERM

@@ -53,6 +53,11 @@ def test_harbor_execution_id_dispatches_twice_and_resumes_once(tmp_path, monkeyp
 
 def test_office_execution_id_dispatches_twice_and_resumes_once(tmp_path, monkeypatch):
     dispatched = []
+    task = "test-office-task"
+    task_dir = tmp_path / "tasks" / task
+    task_dir.mkdir(parents=True)
+    (task_dir / "instruction.md").write_text("An Office fixture.")
+    monkeypatch.setattr(office, "DATA", tmp_path)
 
     def launch(self, candidate, tasks, target, dry=False):
         dispatched.extend((str(target), t) for t in tasks)
@@ -67,8 +72,7 @@ def test_office_execution_id_dispatches_twice_and_resumes_once(tmp_path, monkeyp
                  dict(info={"gepa_context": {"exposure_log": log}}, messages=[]))
 
     monkeypatch.setattr(office.OfficeEvaluator, "launch", launch)
-    split = read(ROOT / "results/gepa-office-qwen4b-featherless/split.json")
-    task = "api-usage-explain-cli-l3-001"
+    split = {"tasks": {task: {"category": "doc", "cluster": "case", "source": "case"}}}
     common = dict(wb=tmp_path / "wb", output=tmp_path / "out", split=split, workers=1)
     first = office.OfficeEvaluator(**common, execution_id="r1")
     second = office.OfficeEvaluator(**common, execution_id="r2")
@@ -125,8 +129,10 @@ def test_calibration_ledger_dispatches_by_execution_id_and_resumes(tmp_path, mon
 
 def test_calibration_ledger_keeps_failed_then_successful_attempt(tmp_path, monkeypatch):
     state = {"fail": True}
+    paths = []
 
     def fake_dispatch(dataset, row, run_dir):
+        paths.append(run_dir)
         if state["fail"]:
             raise RuntimeError("temporary infra")
         return EvalScore(row["task"], "completed", 0.4, 0.1, 0.9, delivery="delivered")
@@ -143,3 +149,62 @@ def test_calibration_ledger_keeps_failed_then_successful_attempt(tmp_path, monke
     ledger = calibration.run_one(row, tmp_path, 2)
     assert ledger["result"]["reward"] == 0.4
     assert [a["status"] for a in ledger["attempts"]] == ["infra_failed", "completed"]
+    assert [path.name for path in paths] == ["attempt-0001", "attempt-0002"]
+
+
+def test_external_artifact_and_failed_extraction_keep_score(tmp_path, monkeypatch):
+    def evaluate(attempt_dir):
+        save(attempt_dir / "result.json", {"task_name": "fixture/t"})
+        return EvalScore("t", "completed", 0.5)
+
+    row = dict(task="t", execution_id="id", candidate_sha256=C0.sha256)
+    ok = calibration.run_attempt(row, tmp_path / "ok", "office", evaluate)
+    assert ok["attempts"][0]["artifacts"]["trial_path"] == str(
+        tmp_path / "ok/attempt-0001/result.json"
+    )
+
+    def broken_artifacts(*args):
+        raise ValueError("bad provenance")
+
+    monkeypatch.setattr(calibration, "extract_record", broken_artifacts)
+    ledger = calibration.run_attempt(row, tmp_path / "error", "office", evaluate)
+    assert ledger["result"]["reward"] == 0.5
+    assert "bad provenance" in ledger["attempts"][0]["artifact_error"]
+    with pytest.raises(ValueError, match="candidate_sha256"):
+        calibration.run_attempt(dict(row, candidate_sha256="changed"), tmp_path / "error",
+                                "office", evaluate)
+
+
+def test_locked_plan_refuses_changed_candidate(tmp_path):
+    path = tmp_path / "plan.json"
+    original = {"candidate_sha256": C0.sha256, "parents": ("parent",)}
+    assert calibration.lock_plan(path, original) == original
+    with pytest.raises(ValueError, match="Plan changed"):
+        calibration.lock_plan(path, {"candidate_sha256": "changed"})
+    assert calibration.lock_plan(path, original) == dict(original, parents=["parent"])
+
+
+def test_office_subject_serializes_only_the_requested_seed():
+    model = {"temperature": 0, "max_output_tokens": 200, "api_key": "fixture"}
+    assert office.subject_params(model, 42) == {"temperature": 0, "max_output_tokens": 200,
+                                                "seed": 42}
+    assert office.subject_params(model, None) == {"temperature": 0, "max_output_tokens": 200}
+
+
+def test_first_pair_writes_failed_acceptance_for_missing_artifacts(tmp_path):
+    first = dict(task="t", dataset="office", execution_id="r1")
+    second = dict(first, execution_id="r2")
+    save(tmp_path / "executions/r1/ledger.json",
+         dict(first, attempts=[{"artifacts": None}], result=None))
+    with pytest.raises(ValueError, match="First-pair acceptance failed"):
+        calibration.verify_first_pair({"executions": [first, second]}, tmp_path, "office")
+    result = read(tmp_path / "prepare/cache_acceptance/first_pair_office.json")
+    assert not result["checks"]["office"]["completed"]
+
+
+def test_contrast_uses_only_matching_repeats():
+    rows = [dict(task="a", repeat=repeat, arm=arm, result={"reward": score})
+            for repeat, arm, score in [(1, "a", 0.25), (1, "b", 0.5), (2, "a", 1)]]
+    deltas, repeats = calibration.paired_contrast(rows, {"a": -1, "b": 1}, "reward")
+    assert deltas == {"a": 0.25}
+    assert repeats == 1

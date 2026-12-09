@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from random import Random
 
+import pytest
+
 from gepa import (
     Candidate,
     EvalScore,
@@ -182,15 +184,58 @@ def test_budget_checkpoints_record_selection_before_crossing(tmp_path):
 
     engine = GepaEngine(
         Evaluator(), ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
-        tmp_path, seed=3, config_sha256="cfg", max_candidates=4, max_eval_calls=8,
-        minibatch_size=1, budget_checkpoints=[0, 2, 4],
+        tmp_path, seed=3, config_sha256="cfg", max_candidates=1, max_eval_calls=8,
+        minibatch_size=1, budget_checkpoints=[0, 2, 3, 8],
     )
-    engine.run(C0, ["a", "b", "c", "d"], ["v"])
+    selected = engine.run(C0, ["a", "b", "c", "d"], ["v"])
     checkpoints = tmp_path / "checkpoints" / "budget"
-    assert {p.stem for p in checkpoints.iterdir()} >= {"0", "end"}
-    for path in checkpoints.iterdir():
-        record = json.loads(path.read_text())
-        assert "billed_task_evaluations" in record and "candidate" in record
+    assert {p.stem for p in checkpoints.iterdir()} == {"0", "2", "3", "end"}
+    crossing = json.loads((checkpoints / "2.json").read_text())
+    assert crossing["candidate"]["sha256"] == C0.sha256
+    assert crossing["billed_task_evaluations"] == 0
+    assert crossing["observed_at"] == 3
+    exact = json.loads((checkpoints / "3.json").read_text())
+    assert exact["candidate"]["sha256"] == selected.sha256 != C0.sha256
+    assert exact["billed_task_evaluations"] == 3
+    engine.run(C0, ["a", "b", "c", "d"], ["v"], resume=True)
+    assert json.loads((checkpoints / "end.json").read_text())["reached"] == [0, 2, 3]
+
+
+def test_resume_keeps_second_batch_and_budget(tmp_path):
+    class Evaluator:
+        fail_tasks = None
+
+        def evaluate(self, c, tasks, *, stage, seed):
+            if c != C0 and tasks == self.fail_tasks:
+                self.fail_tasks = None
+                raise OSError("interrupted during second batch")
+            return [TaskRollout(EvalScore(t, "completed", 0, float(c != C0), 1,
+                                         exposed_slots=["system_role"])) for t in tasks]
+
+    def create(path, evaluator):
+        return GepaEngine(
+            evaluator, ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
+            path, seed=3, config_sha256="cfg", max_candidates=1, max_eval_calls=8,
+            minibatch_size=1, gate_mode="second_batch", second_batch={"noise_band": {"continuous": 1}},
+            budget_checkpoints=[2, 5],
+        )
+
+    train, val = list("abcdef"), ["v"]
+    continuous = tmp_path / "continuous"
+    create(continuous, Evaluator()).run(C0, train, val)
+    expected = json.loads((continuous / "search_state.json").read_text())
+    replay = tmp_path / "replay"
+    evaluator = Evaluator()
+    evaluator.fail_tasks = expected["rounds"][0]["gate"]["second_batch"]
+    engine = create(replay, evaluator)
+    with pytest.raises(OSError, match="interrupted during second batch"):
+        engine.run(C0, train, val)
+    engine.run(C0, train, val, resume=True)
+    actual = json.loads((replay / "search_state.json").read_text())
+    for field in ("second_batch", "decision"):
+        assert actual["rounds"][0]["gate"][field] == expected["rounds"][0]["gate"][field]
+    assert actual["rounds"][0]["billed_after"] == expected["rounds"][0]["billed_after"]
+    assert actual["budget_checkpoints"] == expected["budget_checkpoints"]
 
 
 def test_second_batch_accepts_after_low_coverage(tmp_path):

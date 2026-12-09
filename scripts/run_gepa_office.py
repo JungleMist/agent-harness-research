@@ -37,6 +37,13 @@ BASE_JOB = "office-rsi-full-mini-swe-qwen35-9b"
 SEED = 42
 
 
+def subject_params(subject, evaluation_seed):
+    params = {key: subject[key] for key in ("temperature", "max_output_tokens")}
+    if evaluation_seed is not None:
+        params["seed"] = evaluation_seed
+    return params
+
+
 def fingerprint(files, base):
     return digest([(str(p.relative_to(base)), sha256(p.read_bytes()).hexdigest())
                    for p in sorted(files) if p.is_file() and "__pycache__" not in p.parts])
@@ -166,8 +173,8 @@ class OfficeEvaluator:
                 "name": subject["name"].split("/",1)[-1], "protocols": ["openai"],
                 "backend_url_env": SUBJECT_URL_ENV, "backend_key_env": SUBJECT_KEY_ENV,
                 "context_window": subject["max_input_tokens"],
-                "params": {"temperature": subject["temperature"],
-                           "max_output_tokens": subject["max_output_tokens"]}}}))
+                "params": subject_params(subject, self.evaluation_seed)}}))
+            shutil.copy2(model_path, target/"model.yaml")
             jobs = root/"configs/jobs"
             job = yaml.safe_load((jobs/(BASE_JOB+".yaml")).read_text())
             job.update(model=SUBJECT_SLUG, jobs_dir=str(target/"jobs"), harness_params_override={
@@ -203,17 +210,20 @@ class OfficeEvaluator:
         dest = self.output/"trials"/suffix
         records = {}
         for folder in sorted(dest.glob("batch-*/jobs/*/*/result.json")):
-            task = read(folder)["task_name"].split("/")[-1]
-            if task in task_ids and task not in records:
-                try:
-                    records[task] = trial_record(folder, task, self.split["tasks"][task])
-                except (ValueError, FileNotFoundError, KeyError):
-                    continue  # Retain failed attempts and retry only tasks lacking a usable score.
+            try:
+                task = read(folder)["task_name"].split("/")[-1]
+                if task in task_ids and task not in records:
+                    record = trial_record(folder, task, self.split["tasks"][task])
+                    if record.score.status == "completed":
+                        records[task] = record
+            except (ValueError, FileNotFoundError, KeyError):
+                continue  # Keep earlier attempts on disk for diagnosis.
         missing = [t for t in task_ids if t not in records]
         if missing:
             dest.mkdir(parents=True, exist_ok=True)
             batch = Path(tempfile.mkdtemp(prefix="batch-",dir=dest))
-            save(batch/"selection.json", dict(stage=stage, seed=seed, tasks=missing, candidate=candidate.record()))
+            save(batch/"selection.json", dict(stage=stage, seed=seed, tasks=missing,
+                 evaluation_seed=self.evaluation_seed, candidate=candidate.record()))
             print(f"{stage}: {candidate.id}, {len(missing)} tasks. Log: {batch / 'workbuddy.log'}", flush=True)
             self.launch(candidate, missing, batch)
             for result in (batch/"jobs").glob("*/*/result.json"):
@@ -242,6 +252,8 @@ def run(args):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     protocol = dict(seed=args.search_seed, split_seed=SEED, candidates=args.candidates,
                     eval_budget=args.budget, evaluation_seed=args.evaluation_seed,
+                    sampling="unseeded" if args.evaluation_seed is None else "request_seed",
+                    update_mode=args.update_mode, budget_checkpoints=sorted(set(args.budget_checkpoints or [])),
                     gate_mode=args.gate_mode, second_batch=args.second_batch,
                     minibatch=3, workers=args.workers, enable_merge=False,
                     split_sha256=digest(split),
@@ -258,7 +270,7 @@ def run(args):
         raise ValueError("Run protocol changed. Choose a fresh --output.")
     save(out/"protocol.json",protocol)
     save(out/"split.json",split)
-    audit = evaluator.evaluate(initial,split["train"][:1],stage="audit",seed=args.evaluation_seed)
+    audit = evaluator.evaluate(initial,split["train"][:1],stage="audit",seed=args.search_seed)
     save(out/"audit.json",asdict(audit[0].score))
     print(f"Office audit reward={audit[0].score.reward}; {out / 'audit.json'}", flush=True)
     if args.phase == "audit":
@@ -283,7 +295,7 @@ def run(args):
                         enable_merge=False)
     best = engine.run(initial,split["train"],split["validation"],resume=True,
                       train_clusters={t:split["tasks"][t]["cluster"] for t in split["train"]})
-    baseline, optimized = [evaluator.evaluate(c,split["test"],stage="held_out",seed=args.evaluation_seed)
+    baseline, optimized = [evaluator.evaluate(c,split["test"],stage="held_out",seed=args.search_seed)
                            for c in (initial,best)]
     paired = [(a,b) for a,b in zip(baseline,optimized,strict=True)
               if a.score.reward is not None and b.score.reward is not None]
@@ -309,7 +321,9 @@ if __name__ == "__main__":
     p.add_argument("--reflector",type=Path,default=ROOT/"configs/models/featherless_deepseek_v41_flash.yaml")
     p.add_argument("--phase",choices=["audit","search","all"],default="all")
     p.add_argument("--search-seed",type=int,default=SEED)
-    p.add_argument("--evaluation-seed",type=int,default=SEED)
+    sampling = p.add_mutually_exclusive_group()
+    sampling.add_argument("--evaluation-seed",type=int,default=SEED)
+    sampling.add_argument("--unseeded", dest="evaluation_seed", action="store_const", const=None)
     p.add_argument("--gate-mode",choices=["strict","second_batch"],default="strict")
     p.add_argument("--second-batch",type=json.loads,default=None,
                    help="JSON object with trigger_valid_fraction, required_coverage and noise_band")

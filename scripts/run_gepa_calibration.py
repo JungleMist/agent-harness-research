@@ -7,13 +7,14 @@ failed attempts stay in the ledger. Tracking is read-only with respect to the
 search engine: no candidate is rewritten here.
 """
 import argparse
+import fcntl
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import threading
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -99,6 +100,10 @@ def trial_artifacts(dataset, execution_dir):
     return results, protocols, trajectories, requests
 
 
+def artifact_path(path):
+    return str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path.resolve())
+
+
 def extract_record(dataset, execution_dir):
     # Harbor/WorkBuddy finish the trial before the job summary is rewritten; retry
     # briefly so a non-atomic result write is not misclassified as infrastructure failure.
@@ -116,11 +121,11 @@ def extract_record(dataset, execution_dir):
         raise ValueError(f"Expected one readable trial result under {execution_dir}")
     started = trial.get("started_at")
     row = dict(
-        trial_path=str(results[0].relative_to(ROOT)),
+        trial_path=artifact_path(results[0]),
         trial_started_at=started,
-        run_protocol=str(protocols[0].relative_to(ROOT)) if protocols else None,
-        trajectory=str(trajectories[0].relative_to(ROOT)) if trajectories else None,
-        model_requests=[str(p.relative_to(ROOT)) for p in requests],
+        run_protocol=artifact_path(protocols[0]) if protocols else None,
+        trajectory=artifact_path(trajectories[0]) if trajectories else None,
+        model_requests=[artifact_path(p) for p in requests],
         model_request_count=sum(len(p.read_text().splitlines()) for p in requests),
         model_request_first_ts=None,
         model_request_last_ts=None,
@@ -164,73 +169,147 @@ def score_record(score):
     )
 
 
-def dispatch(dataset, row, run_dir):
-    execution_dir = run_dir / "executions" / row["execution_id"]
+def dispatch(dataset, row, attempt_dir):
+    if row.get("sampling_protocol") not in {"request_seed_v1", "unseeded_v1"}:
+        raise ValueError("Use a new calibration manifest with explicit sampling provenance")
     candidate = candidate_for(manifest=row["_manifest"], dataset=dataset)
+    split_path = Path(row["split_source"])
+    if sha256(split_path.read_bytes()).hexdigest() != row["split_sha256"]:
+        raise ValueError(f"Calibration split changed: {split_path}")
     if dataset == "ssb2":
-        split = read(Path(row["split_source"]))
+        split = read(split_path)
         evaluator = HarborGepaEvaluator(
-            SSB_DATASET, execution_dir / "trials", split, SSB_AGENT, SSB_MODEL,
+            SSB_DATASET, attempt_dir / "trials", split, SSB_AGENT, SSB_MODEL,
             workers=1, smoke=False, environment=ENVIRONMENT,
             execution_id=row["execution_id"], evaluation_seed=row["evaluation_seed"],
         )
         rows = evaluator.evaluate(candidate, [row["task"]], stage="calibration", seed=row["evaluation_seed"])
         return rows[0].score
     module = office_module()
-    split = read(Path(row["split_source"]))
+    split = read(split_path)
     evaluator = module.OfficeEvaluator(
-        WORKBUDDY, execution_dir, split, workers=1,
+        WORKBUDDY, attempt_dir, split, workers=1,
         execution_id=row["execution_id"], evaluation_seed=row["evaluation_seed"],
     )
     rows = evaluator.evaluate(candidate, [row["task"]], stage="calibration", seed=row["evaluation_seed"])
     return rows[0].score
 
+def lock_plan(path, proposed=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(path.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            locked = read(path)
+            if proposed is not None and digest(proposed) != digest(locked):
+                raise ValueError(f"Plan changed. Choose a fresh output directory: {path}")
+            return locked
+        if proposed is None:
+            raise FileNotFoundError(f"Create the execution plan first: {path}")
+        save(path, proposed)
+        return proposed
+
+
+def read_ledger(path, row):
+    identity = {key: value for key, value in row.items() if not key.startswith("_")}
+    if not path.is_file():
+        return dict(identity, attempts=[], result=None)
+    ledger = read(path)
+    for key, value in identity.items():
+        if key not in ledger or ledger[key] != value:
+            raise ValueError(f"Execution identity changed ({key}): {path}")
+    if ledger.get("result") is not None and ledger["result"]["task_id"] != row["task"]:
+        raise ValueError(f"Score belongs to a different task: {path}")
+    return ledger
+
+
+def run_attempt(row, execution_dir, dataset, evaluate, *, max_attempts=None):
+    execution_dir.mkdir(parents=True, exist_ok=True)
+    ledger_path = execution_dir / "ledger.json"
+    with (execution_dir / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ledger = read_ledger(ledger_path, row)
+        if ledger.get("result") is not None:
+            return ledger
+        attempt_number = len(ledger["attempts"]) + 1
+        if max_attempts is not None and attempt_number > max_attempts:
+            return ledger
+        attempt_dir = execution_dir / f"attempt-{attempt_number:04d}"
+        attempt = dict(attempt=attempt_number, dispatch_started_at=now(), status="running",
+                       error=None, score=None, artifacts=None)
+        ledger["attempts"].append(attempt)
+        save(ledger_path, ledger)
+        started = time.monotonic()
+        try:
+            score = evaluate(attempt_dir)
+            if score.task_id != row["task"]:
+                raise ValueError(f"Expected {row['task']}, received {score.task_id}")
+            attempt["score"] = score_record(score)
+            attempt["status"] = "completed" if score.status == "completed" else "infra_failed"
+            ledger["result"] = attempt["score"] if score.status == "completed" else None
+        except Exception as error:
+            attempt.update(status="infra_failed", error=f"{type(error).__name__}: {error}")
+        if attempt_dir.is_dir() and attempt["score"] is not None:
+            try:
+                attempt["artifacts"] = extract_record(dataset, attempt_dir)
+            except (OSError, ValueError, TypeError) as error:
+                attempt["artifact_error"] = f"{type(error).__name__}: {error}"
+        attempt["dispatch_finished_at"] = now()
+        attempt["elapsed_seconds"] = time.monotonic() - started
+        save(ledger_path, ledger)
+        return ledger
+
 
 def run_one(row, run_dir, max_attempts):
-    execution_dir = run_dir / "executions" / row["execution_id"]
-    ledger_path = execution_dir / "ledger.json"
-    ledger = read(ledger_path) if ledger_path.is_file() else dict(
-        execution_id=row["execution_id"], dataset=row["dataset"], task=row["task"],
-        cluster=row["cluster"], repeat=row["repeat"], block=row["block"],
-        within_block=row["within_block"], mechanism=row["mechanism"],
-        scoring_protocol=row["scoring_protocol"], candidate_sha256=row["candidate_sha256"],
-        evaluation_seed=row["evaluation_seed"], attempts=[], result=None,
+    return run_attempt(
+        row, run_dir / "executions" / row["execution_id"], row["dataset"],
+        lambda attempt_dir: dispatch(row["dataset"], row, attempt_dir),
+        max_attempts=max_attempts,
     )
-    if ledger.get("result") is not None:
-        return ledger
-    attempt_number = len(ledger["attempts"]) + 1
-    if attempt_number > max_attempts:
-        return ledger
-    attempt = dict(attempt=attempt_number, dispatch_started_at=now(), concurrency=None,
-                   status="running", error=None, score=None, artifacts=None)
-    ledger["attempts"].append(attempt)
-    save(ledger_path, ledger)
-    process_started = time.monotonic()
-    try:
-        score = dispatch(row["dataset"], row, run_dir)
-        attempt["score"] = score_record(score)
-        attempt["artifacts"] = extract_record(row["dataset"], execution_dir)
-        attempt["status"] = "completed" if score.status == "completed" else "infra_failed"
-        ledger["result"] = attempt["score"] if score.status == "completed" else None
-    except Exception as error:  # Retain the failed attempt instead of hiding it.
-        attempt["status"] = "infra_failed"
-        attempt["error"] = f"{type(error).__name__}: {error}"
-    attempt["dispatch_finished_at"] = now()
-    attempt["elapsed_seconds"] = time.monotonic() - process_started
-    save(ledger_path, ledger)
-    return ledger
+
+
+def finish_execution(run_one_attempt, max_attempts):
+    while True:
+        ledger = run_one_attempt()
+        if ledger.get("result") is not None or len(ledger["attempts"]) >= max_attempts:
+            return ledger
+
+
+def last_attempt(ledger):
+    attempts = ledger.get("attempts") or []
+    return attempts[-1] if attempts else {}
+
+
+def paired_contrast(rows, weights, metric, *, arm_key="arm"):
+    """Match arms within task and repeat before giving each task equal weight."""
+    groups = defaultdict(dict)
+    for row in rows:
+        arm = row[arm_key]
+        if arm in weights and row.get("result") is not None:
+            result = row["result"]
+            if metric == "continuous_mean":
+                components = [result.get(k) for k in ("modification_accuracy", "regression_accuracy")]
+                score = mean(components) if None not in components else None
+            else:
+                score = result.get(metric)
+            if score is not None:
+                groups[row["task"], row["repeat"]][arm] = score
+    by_task = defaultdict(list)
+    for (task, _), scores in groups.items():
+        if weights.keys() <= scores.keys():
+            by_task[task].append(sum(weight * scores[arm] for arm, weight in weights.items()))
+    return {task: mean(values) for task, values in by_task.items()}, sum(map(len, by_task.values()))
 
 
 def execute_ids(manifest, ids, run_dir, max_attempts):
     for execution_id in ids:
         row = next(r for r in manifest["executions"] if r["execution_id"] == execution_id)
-        row["_manifest"] = manifest
-        ledger = run_one(row, run_dir, max_attempts)
+        row = dict(row, _manifest=manifest)
+        ledger = finish_execution(lambda: run_one(row, run_dir, max_attempts), max_attempts)
         result = ledger.get("result")
         print(json.dumps(dict(execution_id=execution_id,
                               status="completed" if result else "failed",
                               reward=None if result is None else result["reward"],
-                              error=ledger["attempts"][-1]["error"]), ensure_ascii=False), flush=True)
+                              error=last_attempt(ledger).get("error")), ensure_ascii=False), flush=True)
 
 
 def planned_blocks(manifest, stage):
@@ -251,7 +330,7 @@ def planned_blocks(manifest, stage):
     return [sorted(v, key=lambda r: r["within_block"]) for v in blocks.values()]
 
 
-def orchestrate(manifest, stage, run_dir, max_blocks, max_attempts):
+def orchestrate(manifest, stage, run_dir, max_blocks, max_attempts, dataset=None):
     log_path = run_dir / "calibration/dispatch.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -260,7 +339,8 @@ def orchestrate(manifest, stage, run_dir, max_blocks, max_attempts):
             with log_path.open("a") as log:
                 log.write(json.dumps(event, ensure_ascii=False) + "\n")
 
-    blocks = planned_blocks(manifest, stage)
+    blocks = [block for block in planned_blocks(manifest, stage)
+              if dataset is None or block[0]["dataset"] == dataset]
     write(dict(event="stage_start", stage=stage, blocks=len(blocks), timestamp=now(),
                max_blocks=max_blocks))
 
@@ -282,18 +362,22 @@ def orchestrate(manifest, stage, run_dir, max_blocks, max_attempts):
     write(dict(event="stage_end", stage=stage, timestamp=now()))
 
 
-def verify_first_pair(manifest, run_dir):
+def verify_first_pair(manifest, run_dir, selected_dataset=None):
     first = {}
     for row in manifest["executions"]:
-        first.setdefault(row["dataset"], row["task"])
+        if selected_dataset is None or row["dataset"] == selected_dataset:
+            first.setdefault(row["dataset"], row["task"])
     checks = {}
     for dataset, task in first.items():
         rows = [r for r in manifest["executions"] if r["dataset"] == dataset and r["task"] == task]
-        ledgers = [read(run_dir / "executions" / r["execution_id"] / "ledger.json") for r in rows]
-        paths = [l["attempts"][-1].get("artifacts", {}).get("trial_path") for l in ledgers]
-        starts = [l["attempts"][-1].get("artifacts", {}).get("trial_started_at") for l in ledgers]
-        requests = [l["attempts"][-1].get("artifacts", {}).get("model_requests") or
-                    [l["attempts"][-1].get("artifacts", {}).get("run_protocol")] for l in ledgers]
+        ledgers = [read_ledger(run_dir / "executions" / r["execution_id"] / "ledger.json", r)
+                   for r in rows]
+        artifacts = [last_attempt(ledger).get("artifacts") or {} for ledger in ledgers]
+        paths = [a.get("trial_path") for a in artifacts]
+        starts = [a.get("trial_started_at") for a in artifacts]
+        requests = [a.get("model_requests") or (
+            [a.get("trajectory")] if dataset == "ssb2" else []
+        ) for a in artifacts]
         checks[dataset] = dict(
             task=task,
             execution_ids=[r["execution_id"] for r in rows],
@@ -309,7 +393,8 @@ def verify_first_pair(manifest, run_dir):
                                         ("distinct_trial_paths", "distinct_timestamps",
                                          "request_records_present", "completed"))
     report = dict(timestamp=now(), checks=checks, passed=all(c["passed"] for c in checks.values()))
-    save(run_dir / "prepare/cache_acceptance/first_pair.json", report)
+    filename = f"first_pair_{selected_dataset}.json" if selected_dataset else "first_pair.json"
+    save(run_dir / "prepare/cache_acceptance" / filename, report)
     if not report["passed"]:
         raise ValueError(f"First-pair acceptance failed: {report}")
     return report
@@ -319,14 +404,14 @@ def report(run_dir):
     manifest = load_manifest(run_dir / "prepare/calibration_manifest.json")
     rows = []
     for row in manifest["executions"]:
-        ledger = read(run_dir / "executions" / row["execution_id"] / "ledger.json")
+        ledger = read_ledger(run_dir / "executions" / row["execution_id"] / "ledger.json", row)
         result = ledger.get("result")
         attempts = ledger["attempts"]
-        last = attempts[-1]
+        last = last_attempt(ledger)
         rows.append(dict(
             **{k: row[k] for k in ("execution_id", "dataset", "task", "cluster", "category", "repeat",
                                    "block", "within_block", "mechanism", "scoring_protocol")},
-            status=last["status"],
+            status=last.get("status", "missing"),
             completed=result is not None,
             score=result,
             attempts=len(attempts),
@@ -363,23 +448,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute-id", help="run exactly one planned execution")
     parser.add_argument("--stage", choices=("first-pair", "remaining", "all"), default="all")
+    parser.add_argument("--dataset", choices=("ssb2", "office"))
     parser.add_argument("--run-dir", type=Path, default=RUN_DIR)
     parser.add_argument("--blocks", type=int, default=2, help="concurrent task blocks (r1/r2 stay ordered)")
     parser.add_argument("--max-attempts", type=int, default=1)
     parser.add_argument("--verify-first-pair", action="store_true")
     parser.add_argument("--report", action="store_true")
     args = parser.parse_args()
+    if min(args.blocks, args.max_attempts) < 1:
+        parser.error("blocks and max-attempts must be positive")
     run_dir = args.run_dir.resolve()
     load_dotenv(ROOT / ".env")
     manifest = load_manifest(run_dir / "prepare/calibration_manifest.json")
     if args.execute_id:
         execute_ids(manifest, [args.execute_id], run_dir, args.max_attempts)
     elif args.verify_first_pair:
-        print(json.dumps(verify_first_pair(manifest, run_dir), indent=2))
+        print(json.dumps(verify_first_pair(manifest, run_dir, args.dataset), indent=2))
     elif args.report:
         print(json.dumps(report(run_dir), indent=2))
     else:
-        orchestrate(manifest, args.stage, run_dir, args.blocks, args.max_attempts)
+        orchestrate(manifest, args.stage, run_dir, args.blocks, args.max_attempts, args.dataset)
 
 
 if __name__ == "__main__":

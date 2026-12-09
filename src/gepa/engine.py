@@ -158,18 +158,34 @@ class GepaEngine:
         path = self.root / "checkpoints"
         save(path / "dose_0.json", initial.record())
         budget_path = path / "budget"
-        saved_budgets = set()
+        saved_budgets = state.setdefault("budget_checkpoints", {})
         if 0 in self.budget_checkpoints:
-            save(budget_path / "0.json", dict(candidate=initial.record(), billed_task_evaluations=0))
-            saved_budgets.add(0)
+            saved_budgets["0"] = dict(candidate=initial.record(), billed_task_evaluations=0,
+                                       observed_at=0, checkpoint=0)
+        for checkpoint, snapshot in saved_budgets.items():
+            save(budget_path / f"{checkpoint}.json", snapshot)
+        half_path = path / "dose_half.json"
+        if "dose_half" in state:
+            save(half_path, state["dose_half"])
         tried = {r.get("child", {}).get("sha256") for r in state["rounds"]} | {initial.sha256}
         exhausted = state["rounds"] and state["rounds"][-1]["status"] == "budget_exhausted"
         last_round = len(state["rounds"]) if exhausted else self.rounds
         for n in range(len(state["rounds"]) + 1, last_round + 1):
-            if cache.calls >= cache.limit and not (self.root / "proposals" / f"{n}.json").exists():
+            if (cache.calls >= cache.limit and "round_start" not in state
+                    and not (self.root / "proposals" / f"{n}.json").exists()):
                 break
-            best_before = archive.best().record()
-            billed_before = cache.calls - len(val)
+            round_start = state.get("round_start")
+            if round_start is None:
+                if self.gate_mode == "second_batch" and (
+                    (self.root / "proposals" / f"{n}.json").exists()
+                    or any("billed_after" not in row for row in state["rounds"])
+                ):
+                    raise ValueError("Legacy second-batch state requires replay in a fresh output")
+                round_start = dict(generation=n, billed=cache.calls - len(val),
+                                   candidate=archive.best().record())
+                state["round_start"] = round_start
+                save(state_path, state)
+            best_before, billed_before = round_start["candidate"], round_start["billed"]
             rng = Random(digest([self.seed, n]))
             batch = rng.sample(sorted(train), min(len(train), self.batch))
             parent = archive.sample(rng)
@@ -248,7 +264,8 @@ class GepaEngine:
                             if t not in set(batch)
                             and (train_clusters is None or train_clusters[t] not in used_clusters)
                         ]
-                        second = rng.sample(pool, min(len(pool), self.batch))
+                        second_rng = Random(digest([self.seed, n, "second_batch"]))
+                        second = second_rng.sample(pool, min(len(pool), self.batch))
                         event["gate"].update(
                             second_batch=second,
                             second_clusters=([train_clusters[t] for t in second]
@@ -313,23 +330,32 @@ class GepaEngine:
                             "decision", "insufficient_evidence")
             except BudgetReached:
                 event["status"] = "budget_exhausted"
-            state["rounds"].append(event)
             billed_after = cache.calls - len(val)
+            best_after = archive.best().record()
+            event.update(billed_before=billed_before, billed_after=billed_after,
+                         best_before=best_before["sha256"], best_after=best_after["sha256"])
+            state["rounds"].append(event)
+            state.pop("round_start")
             for checkpoint in self.budget_checkpoints:
-                if checkpoint not in saved_budgets and billed_before < checkpoint <= billed_after:
-                    save(
-                        budget_path / f"{checkpoint}.json",
-                        dict(candidate=best_before, billed_task_evaluations=billed_after,
-                             checkpoint=checkpoint),
+                key = str(checkpoint)
+                if key not in saved_budgets and billed_before < checkpoint <= billed_after:
+                    exact = billed_after == checkpoint
+                    saved_budgets[key] = dict(
+                        candidate=best_after if exact else best_before,
+                        billed_task_evaluations=billed_after if exact else billed_before,
+                        observed_at=billed_after, checkpoint=checkpoint,
                     )
-                    saved_budgets.add(checkpoint)
-            if not (path / "dose_half.json").exists() and (
+            if "dose_half" not in state and not half_path.exists() and (
                 2 * n >= self.rounds
                 or 2 * (cache.calls - len(val)) >= self.limit
                 or event["status"] == "budget_exhausted"
             ):
-                save(path / "dose_half.json", archive.best().record())
+                state["dose_half"] = best_after
             save(state_path, state)
+            for key, snapshot in saved_budgets.items():
+                save(budget_path / f"{key}.json", snapshot)
+            if "dose_half" in state:
+                save(half_path, state["dose_half"])
             if event["status"] == "budget_exhausted":
                 break
         best = archive.best().record()
@@ -339,7 +365,7 @@ class GepaEngine:
         save(
             budget_path / "end.json",
             dict(candidate=best, billed_task_evaluations=cache.calls - len(val),
-                 reached=sorted(saved_budgets), requested=self.budget_checkpoints),
+                 reached=sorted(map(int, saved_budgets)), requested=self.budget_checkpoints),
         )
         save(self.root / "candidate_pool.json", state)
         save(

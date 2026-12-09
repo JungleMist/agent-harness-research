@@ -48,6 +48,9 @@ def load_rows(run_dir, manifest):
     for planned in manifest["executions"]:
         ledger_path = run_dir / "executions" / planned["execution_id"] / "ledger.json"
         ledger = read(ledger_path) if ledger_path.is_file() else {}
+        if ledger and planned.get("sampling_protocol"):
+            if any(ledger.get(k) != v for k, v in planned.items()):
+                raise ValueError(f"Calibration ledger identity mismatch: {ledger_path}")
         result = ledger.get("result")
         attempts = ledger.get("attempts", [])
         last = attempts[-1] if attempts else {}
@@ -198,6 +201,12 @@ def main():
     payload = dict(
         generated_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         denominators=denominators,
+        manifest_sha256=manifest.get("manifest_sha256"),
+        sampling={dataset: [
+            dict(evaluation_seed=seed, protocol=protocol) for protocol, seed in sorted(
+                {(r.get("sampling_protocol") or "legacy_unverified", r.get("evaluation_seed"))
+                 for r in manifest["executions"] if r["dataset"] == dataset}, key=repr)
+        ] for dataset in DATASETS},
         pairs=table,
         noise_bands=bands,
         zero_difference_pairs=identical_chain,

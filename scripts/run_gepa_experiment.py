@@ -186,10 +186,11 @@ def run(args):
         )
 
     audit = output / "audit.json"
-    if not audit.exists() or previous and previous.get("score_order") != policy:
-        report = {}
-        audit_arms = ("A", "B") if args.phase in {"h3", "all"} else ("A",)
-        for arm in audit_arms:
+    audit_arms = ("A", "B") if args.phase in {"h3", "all", "search-both"} else ("A",)
+    reset_audit = previous and previous.get("score_order") != policy
+    report = read(audit) if audit.exists() and not reset_audit else {}
+    for arm in audit_arms:
+        if arm not in report:
             config = resolved[arm][0]
             report[arm] = run_canary_check(config["prompts"], mechanisms[arm].trigger, initial.slots)
             sample = evaluator(arm, output / "audit" / arm).evaluate(
@@ -204,9 +205,7 @@ def run(args):
             report[arm]["training_baseline"] = [asdict(r.score) for r in sample]
             report[arm]["observed_slots"] = sorted({k for r in sample for k in r.score.exposed_slots})
             report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
-        save(audit, report)
-    report = read(audit)
-    for arm in report:
+    for arm in audit_arms:
         rows = [EvalScore(**row) for row in report[arm]["training_baseline"]]
         report[arm].update(baseline_admission(rows, smoke=args.smoke))
     save(audit, report)
@@ -215,7 +214,7 @@ def run(args):
         save(protocol_path, protocol)
     if args.phase == "audit":
         return {"audit": str(audit)}
-    for arm in ("A", "B") if args.phase in {"h3", "all"} else ("A",):
+    for arm in audit_arms:
         if not report[arm]["admitted"]:
             raise ValueError(f"Insufficient real baseline evidence for {arm}; see {audit}")
 
@@ -287,13 +286,11 @@ def run(args):
     accuracy_effects = {}
     for seed in seeds:
         root = output / f"seed_{seed}"
-        for arm in ("A", "B"):
-            if arm == "B" and args.phase not in {"all", "h3"}:
-                continue
+        for arm in audit_arms:
             search(arm, root, seed)
     for seed in seeds:
         root = output / f"seed_{seed}"
-        if args.phase == "search":
+        if args.phase in {"search", "search-both"}:
             continue
         test = split["test"]
         panel = split["h3_panel"]
@@ -334,7 +331,8 @@ def main():
     p.add_argument("--experiment-config", type=Path, default=ROOT / "configs/experiments/gepa_v1.yaml")
     p.add_argument("--dataset", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--phase", choices=("audit", "search", "evaluate", "h3", "all"), default="all")
+    p.add_argument("--phase", choices=("audit", "search", "search-both", "evaluate", "h3", "all"),
+                   default="all")
     p.add_argument("--seed-preset", choices=("weak", "standard", "strong"), default=None)
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--seeds", type=int, nargs="+", help="runtime subset of search seeds")

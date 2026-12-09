@@ -28,6 +28,23 @@ def test_cli_phases(tmp_path):
     assert list(output.rglob("candidate.json")) == paths
 
 
+def test_standalone_h3_audits_missing_b_arm(tmp_path):
+    output = tmp_path / "run"
+    command = [
+        sys.executable, str(ROOT / "scripts/run_gepa_experiment.py"), "--smoke",
+        "--dataset", str(ROOT / "datasets/mini-dataset"), "--output", str(output),
+    ]
+    subprocess.run(command + ["--phase", "search"], check=True)
+    subprocess.run(command + ["--phase", "evaluate", "--resume"], check=True)
+    audit = output / "audit.json"
+    only_a = json.loads(audit.read_text())
+    assert set(only_a) == {"A"}
+    subprocess.run(command + ["--phase", "h3", "--resume"], check=True)
+    both = json.loads(audit.read_text())
+    assert both["A"] == only_a["A"]
+    assert both["B"]["admitted"]
+
+
 def test_harbor_bridge_excludes_infrastructure_without_retry(tmp_path, monkeypatch):
     from agent_research.benchmarks import harbor_dataset
     from agent_research.optimizations.gepa_context.manifest import SEED

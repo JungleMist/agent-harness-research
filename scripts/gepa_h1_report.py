@@ -65,71 +65,42 @@ def summarise(label, path, dataset):
     )
 
 
-def mean_metric(matrix, candidate, metric, tasks=None):
-    rows = matrix.get(candidate)
-    if not rows:
-        return None
-    if tasks is not None:
-        rows = {t: s for t, s in rows.items() if t in tasks}
-    values = [row[metric] for row in rows.values() if row.get(metric) is not None]
-    return mean(values) if values else None
-
-
-def mean_continuous(matrix, candidate, tasks=None):
-    rows = matrix.get(candidate)
-    if not rows:
-        return None
-    if tasks is not None:
-        rows = {t: s for t, s in rows.items() if t in tasks}
-    values = [
-        (row["modification_accuracy"] + row["regression_accuracy"]) / 2
-        for row in rows.values()
-        if row.get("modification_accuracy") is not None and row.get("regression_accuracy") is not None
-    ]
-    return mean(values) if values else None
+def paired_gain(left, right, *metrics, eligible=None):
+    tasks = left.keys() & right.keys()
+    if eligible is not None:
+        tasks &= eligible
+    tasks = {task for task in tasks if all(
+        left[task].get(key) is not None and right[task].get(key) is not None for key in metrics
+    )}
+    delta = mean(mean(right[task][key] - left[task][key] for key in metrics)
+                 for task in tasks) if tasks else None
+    return len(tasks), 100 * delta if delta is not None else None
 
 
 def compare(g1, g2, dataset):
-    primary = "reward"
     m1, m2 = g1["matrix"], g2["matrix"]
-    lock1, lock2 = g1["locked_id"], g2["locked_id"]
-    branch1_tasks = set(m1.get(lock1, {})) & set(m1.get("c0", {}))
-    branch2_tasks = set(m2.get(lock2, {})) & set(m2.get("c0", {}))
-    common = (set(m1.get(lock1, {})) & set(m1.get("c0", {}))
-              & set(m2.get(lock2, {})) & set(m2.get("c0", {})))
-    def diff(table, locked, base, metric, tasks):
-        a, b = mean_metric(table, locked, metric, tasks), mean_metric(table, base, metric, tasks)
-        return None if a is None or b is None else a - b
-    primary_gain = {
-        "g1_vs_c0": diff(m1, lock1, "c0", primary, branch1_tasks),
-        "g2_vs_c0": diff(m2, lock2, "c0", primary, branch2_tasks),
-        "g2_vs_g1": (mean_metric(m2, lock2, primary, common)
-                     - mean_metric(m1, lock1, primary, common))
-        if common and mean_metric(m2, lock2, primary, common) is not None
-        and mean_metric(m1, lock1, primary, common) is not None else None,
-    }
-    continuous = {
-        "g1_vs_c0": None,
-        "g2_vs_c0": None,
-        "g2_vs_g1": None,
-    }
-    a, b = mean_continuous(m1, lock1, branch1_tasks), mean_continuous(m1, "c0", branch1_tasks)
-    if a is not None and b is not None:
-        continuous["g1_vs_c0"] = a - b
-    a, b = mean_continuous(m2, lock2, branch2_tasks), mean_continuous(m2, "c0", branch2_tasks)
-    if a is not None and b is not None:
-        continuous["g2_vs_c0"] = a - b
-    a, b = mean_continuous(m2, lock2, common), mean_continuous(m1, lock1, common)
-    if a is not None and b is not None:
-        continuous["g2_vs_g1"] = a - b
+    base1, base2 = m1.get("c0", {}), m2.get("c0", {})
+    selected1, selected2 = m1.get(g1["locked_id"], {}), m2.get(g2["locked_id"], {})
+    common = base1.keys() & base2.keys()
+    pairs = dict(
+        g1_vs_c0=(base1, selected1, None),
+        g2_vs_c0=(base2, selected2, None),
+        g2_vs_g1=(selected1, selected2, common),
+    )
+    reward = {label: paired_gain(left, right, "reward", eligible=eligible)
+              for label, (left, right, eligible) in pairs.items()}
+    continuous = {label: paired_gain(left, right, "modification_accuracy", "regression_accuracy",
+                                    eligible=eligible)
+                  for label, (left, right, eligible) in pairs.items()}
     return dict(
         dataset=dataset,
-        primary_metric=primary,
-        branch1_tasks=len(branch1_tasks),
-        branch2_tasks=len(branch2_tasks),
-        common_tasks=len(common),
-        primary_gain_pp={k: (None if v is None else 100 * v) for k, v in primary_gain.items()},
-        continuous_gain_pp={k: (None if v is None else 100 * v) for k, v in continuous.items()},
+        primary_metric="reward",
+        branch1_tasks=reward["g1_vs_c0"][0],
+        branch2_tasks=reward["g2_vs_c0"][0],
+        common_tasks=reward["g2_vs_g1"][0],
+        continuous_pairs={key: value[0] for key, value in continuous.items()},
+        primary_gain_pp={key: value[1] for key, value in reward.items()},
+        continuous_gain_pp={key: value[1] for key, value in continuous.items()},
         g1={k: v for k, v in g1.items() if k != "matrix"},
         g2={k: v for k, v in g2.items() if k != "matrix"},
     )
@@ -148,22 +119,19 @@ def main():
     g2 = summarise("G2-second-batch", args.g2, args.dataset)
     result = compare(g1, g2, args.dataset)
     primary_gain = result["primary_gain_pp"]["g2_vs_g1"]
-    regression_gain = None
-    if g2["locked_id"]:
-        tasks = set(g2["matrix"].get(g2["locked_id"], {})) & set(g2["matrix"].get("c0", {}))
-        g2reg = mean_metric(g2["matrix"], g2["locked_id"], "regression_accuracy", tasks)
-        g2c0 = mean_metric(g2["matrix"], "c0", "regression_accuracy", tasks)
-        if g2reg is not None and g2c0 is not None:
-            regression_gain = 100 * (g2reg - g2c0)
-    adopted = bool(
-        primary_gain is not None and primary_gain >= args.adoption_gain_pp
-        and (regression_gain is None or regression_gain >= args.regression_noninferiority_pp)
+    regression_pairs, regression_gain = paired_gain(
+        g2["matrix"].get("c0", {}), g2["matrix"].get(g2["locked_id"], {}), "regression_accuracy",
     )
+    protect = args.dataset == "office" or (
+        regression_gain is not None and regression_gain >= args.regression_noninferiority_pp
+    )
+    adopted = primary_gain is not None and primary_gain >= args.adoption_gain_pp and protect
     result["decision"] = dict(
         adoption_gain_pp=args.adoption_gain_pp,
         regression_noninferiority_pp=args.regression_noninferiority_pp,
         g2_primary_gain_over_g1_pp=primary_gain,
         g2_regression_vs_c0_pp=regression_gain,
+        regression_pairs=regression_pairs,
         adopted_gate="G2" if adopted else "G1",
         note="G2 is adopted only with the predeclared validation gain and regression protection.",
     )
