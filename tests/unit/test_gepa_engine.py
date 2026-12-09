@@ -90,7 +90,7 @@ def test_budget_cache_and_resume(tmp_path):
     assert first != C0 and len(ev.calls) == len(set(ev.calls)) == 4
     assert engine.run(C0, ["t"], ["v"], resume=True).sha256 == first.sha256
     assert len(ev.calls) == 4
-    assert {f.stem for f in (tmp_path / "checkpoints").iterdir()} == {"dose_0", "dose_half", "dose_full"}
+    assert {f.stem for f in (tmp_path / "checkpoints").iterdir()} == {"dose_0", "dose_half", "dose_full", "budget"}
 
 
 def test_resume_reuses_a_proposal_after_interrupted_validation(tmp_path):
@@ -169,3 +169,103 @@ def test_train_gate_and_reflection_exclude_infrastructure(tmp_path):
     assert engine.run(C0, ["scored", "infra", "unpaired"], ["validation"]) == C0
     event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
     assert (event["status"], event["scored_pairs"]) == ("gate_rejected", 1)
+
+
+def test_budget_checkpoints_record_selection_before_crossing(tmp_path):
+    class Evaluator:
+        def evaluate(self, candidate, tasks, *, stage, seed):
+            return [TaskRollout(EvalScore(t, "completed", int(candidate != C0), 0, 0,
+                                         exposed_slots=["system_role"])) for t in tasks]
+
+    engine = GepaEngine(
+        Evaluator(), ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
+        tmp_path, seed=3, config_sha256="cfg", max_candidates=4, max_eval_calls=8,
+        minibatch_size=1, budget_checkpoints=[0, 2, 4],
+    )
+    engine.run(C0, ["a", "b", "c", "d"], ["v"])
+    checkpoints = tmp_path / "checkpoints" / "budget"
+    assert {p.stem for p in checkpoints.iterdir()} >= {"0", "end"}
+    for path in checkpoints.iterdir():
+        record = json.loads(path.read_text())
+        assert "billed_task_evaluations" in record and "candidate" in record
+
+
+def test_second_batch_accepts_after_low_coverage(tmp_path):
+    class Evaluator:
+        def __init__(self):
+            self.seen = {}
+
+        def evaluate(self, candidate, tasks, *, stage, seed):
+            if stage == "validation":
+                return [TaskRollout(EvalScore(t, "completed", int(candidate != C0), 0, 0,
+                                             exposed_slots=["system_role"])) for t in tasks]
+            if candidate == C0:
+                return [TaskRollout(EvalScore(t, "completed", 0, 0, 0,
+                                             exposed_slots=["system_role"]), instruction=t)
+                        for t in tasks]
+            self.seen[candidate.id] = self.seen.get(candidate.id, 0) + 1
+            first = self.seen[candidate.id] == 1
+            return [
+                TaskRollout(
+                    EvalScore(t, "error" if first else "completed",
+                              None if first else 1, 0, 0,
+                              exposed_slots=["system_role"]),
+                    instruction=t,
+                )
+                for t in tasks
+            ]
+
+    engine = GepaEngine(
+        Evaluator(), ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
+        tmp_path, seed=7, config_sha256="cfg", max_candidates=1, max_eval_calls=20,
+        minibatch_size=2, gate_mode="second_batch",
+        second_batch=dict(trigger_valid_fraction=0.5, required_coverage=0.5,
+                          noise_band={"reward": 0.0}),
+    )
+    best = engine.run(C0, ["a", "b", "c", "d"], ["v"],
+                      train_clusters={"a": "ca", "b": "cb", "c": "cc", "d": "cd"})
+    assert best != C0
+    event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
+    assert event["status"] == "accepted"
+    assert "coverage_low" in event["gate"]["trigger_reasons"]
+    assert event["gate"]["second_batch"] and set(event["gate"]["second_batch"]).isdisjoint(event["gate"]["first_batch"])
+    assert event["gate"]["combined_coverage"] >= 0.5
+
+
+def test_second_batch_budget_shortage_keeps_parent(tmp_path):
+    class Evaluator:
+        def __init__(self):
+            self.seen = {}
+
+        def evaluate(self, candidate, tasks, *, stage, seed):
+            if stage == "validation":
+                return [TaskRollout(EvalScore(t, "completed", int(candidate != C0), 0, 0,
+                                             exposed_slots=["system_role"])) for t in tasks]
+            if candidate == C0:
+                return [TaskRollout(EvalScore(t, "completed", 0, 0, 0,
+                                             exposed_slots=["system_role"]), instruction=t)
+                        for t in tasks]
+            self.seen[candidate.id] = self.seen.get(candidate.id, 0) + 1
+            first = self.seen[candidate.id] == 1
+            return [
+                TaskRollout(
+                    EvalScore(t, "error" if first else "completed",
+                              None if first else 1, 0, 0,
+                              exposed_slots=["system_role"]),
+                    instruction=t,
+                )
+                for t in tasks
+            ]
+
+    engine = GepaEngine(
+        Evaluator(), ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
+        tmp_path, seed=7, config_sha256="cfg", max_candidates=1, max_eval_calls=4,
+        minibatch_size=2, gate_mode="second_batch",
+        second_batch=dict(trigger_valid_fraction=0.5, required_coverage=0.5,
+                          noise_band={"reward": 0.0}),
+    )
+    best = engine.run(C0, ["a", "b", "c", "d"], ["v"],
+                      train_clusters={"a": "ca", "b": "cb", "c": "cc", "d": "cd"})
+    assert best == C0
+    event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
+    assert event["status"] == "insufficient_evidence"

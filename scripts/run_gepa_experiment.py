@@ -85,6 +85,7 @@ def run(args):
         engineering_smoke=args.smoke,
         configuration=cfg,
         score_order=policy,
+        evaluation_seed=cfg.get("evaluation_seed"),
         environment_source=environment_source,
         sources={k: s for k, (_, s) in resolved.items()},
         split_sha256=digest(split),
@@ -100,7 +101,7 @@ def run(args):
             per_search_task_limit=len(split["val_active"]) + cfg["search"]["max_eval_calls"],
             held_out_max=3 * len(split["test"]) + 2 * len(split["h3_panel"]),
         )
-    seeds = cfg["search_seeds"]
+    seeds = args.seeds or cfg["search_seeds"]
     if not seeds or len(set(seeds)) != len(seeds) or args.workers < 1:
         raise ValueError("Expected distinct search seeds and positive workers")
     for seed in seeds:
@@ -148,12 +149,14 @@ def run(args):
             args.workers,
             args.smoke,
             snapshots / "environment.yaml",
+            evaluation_seed=cfg.get("evaluation_seed"),
         )
 
     audit = output / "audit.json"
     if not audit.exists() or previous and previous.get("score_order") != policy:
         report = {}
-        for arm in profiles:
+        audit_arms = ("A", "B") if args.phase in {"h3", "all"} else ("A",)
+        for arm in audit_arms:
             config = resolved[arm][0]
             report[arm] = run_canary_check(config["prompts"], mechanisms[arm].trigger, initial.slots)
             sample = evaluator(arm, output / "audit" / arm).evaluate(
@@ -170,7 +173,7 @@ def run(args):
             report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
         save(audit, report)
     report = read(audit)
-    for arm in profiles:
+    for arm in report:
         rows = [EvalScore(**row) for row in report[arm]["training_baseline"]]
         report[arm].update(baseline_admission(rows, smoke=args.smoke))
     save(audit, report)
@@ -188,6 +191,9 @@ def run(args):
         if (directory / "search_cost.json").exists():
             return
         options = dict(cfg["search"])
+        gate_mode = options.pop("gate_mode", "strict")
+        second_batch = options.pop("second_batch", None)
+        budget_checkpoints = options.pop("budget_checkpoints", None)
         reflector = ReflectorTransport(
             reflector_path, profiles[arm], root / arm / "reflection_cost.json", args.smoke
         )
@@ -204,8 +210,17 @@ def run(args):
             directory,
             seed=seed,
             config_sha256=digest([protocol, arm]),
+            gate_mode=gate_mode,
+            second_batch=second_batch,
+            budget_checkpoints=budget_checkpoints,
             **options,
-        ).run(initial, split["train"], split["val_active"], resume=args.resume)
+        ).run(
+            initial,
+            split["train"],
+            split["val_active"],
+            resume=args.resume,
+            train_clusters={t: split["tasks"][t]["cluster_id"] for t in split["train"]},
+        )
         rows = read(directory / "eval_cache.json").values()
         costs = [r["score"]["cost"] for r in rows] + reflector.costs
         save(
@@ -288,6 +303,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--phase", choices=("audit", "search", "evaluate", "h3", "all"), default="all")
     p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--seeds", type=int, nargs="+", help="runtime subset of search seeds")
     for option in ("dry-run", "smoke", "resume"):
         p.add_argument("--" + option, action="store_true")
     args = p.parse_args()
