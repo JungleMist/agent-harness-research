@@ -210,14 +210,20 @@ def summary_record(dataset, output, item, category):
 
 
 class HarborGepaEvaluator:
-    def __init__(self, dataset, output, manifest, agent, model, workers, smoke, environment=None):
+    def __init__(self, dataset, output, manifest, agent, model, workers, smoke, environment=None,
+                 execution_id=None, evaluation_seed=None):
         self.environment = environment
         self.max_attempts_per_task = 1
         self.dataset, self.output, self.manifest = dataset, output, manifest
         self.agent, self.model, self.workers, self.smoke = agent, model, workers, smoke
+        # execution_id keys one physical dispatch; evaluation_seed fixes model sampling
+        # independently of the search seed that selects parents and batches.
+        self.execution_id, self.evaluation_seed = execution_id, evaluation_seed
 
     def evaluate(self, candidate, task_ids, *, stage, seed):
-        dest = self.output / stage / digest([seed, candidate.sha256, list(task_ids)])
+        dest = self.output / stage / digest(
+            [seed, candidate.sha256, list(task_ids), self.execution_id]
+        )
         save(dest / "candidate.json", candidate.record())
         if self.smoke:
             results = []
@@ -265,7 +271,7 @@ class HarborGepaEvaluator:
                     workers=self.workers,
                     task_names=list(task_ids),
                     gepa_candidate=dest / "candidate.json",
-                    eval_seed=seed,
+                    eval_seed=self.evaluation_seed if self.evaluation_seed is not None else seed,
                 )
             )
         return [

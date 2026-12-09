@@ -95,6 +95,8 @@ class EvalScore:
     exit_status: str = ""
     model_responded: bool = False
 
+    reward_only: bool = False
+
     @property
     def continuous_tiebreaker(self):
         if self.modification_accuracy is None or self.regression_accuracy is None:
@@ -103,6 +105,8 @@ class EvalScore:
 
     @property
     def search_key(self):
+        if self.status == "completed" and self.reward is not None and self.reward_only:
+            return (self.reward,)
         if self.status != "completed" or self.reward is None or self.continuous_tiebreaker is None:
             return None
         return self.reward, self.continuous_tiebreaker

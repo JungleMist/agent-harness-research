@@ -1,0 +1,25 @@
+prompt_config: ../prompts/gepa_office.yaml
+agent:
+  step_limit: 50
+  cost_limit: 0
+  wall_time_limit_seconds: 3600
+  command_timeout_seconds: 120  # per command; Harbor environment: configs/environments/
+harness:
+  name: mini_swe
+extensions:
+  - name: gepa_context
+    trigger: after_first_bash
+    slots:
+      system_role: Complete Office tasks using the available shell and files.
+      task_framing: Inspect the supplied materials and identify the requested deliverables.
+      tool_error_recovery: Check the command and narrow the next operation.
+      format_recovery: Issue one valid function call with the required arguments.
+      turn_state_reminder: Verify each requested output in its intended location.
+  - name: context_management
+    last_n_observations: 3
+    context_compaction:
+      enabled: true
+      trigger_ratio: 0.8
+      recent_steps: 3
+      summary_max_tokens: 1200
+      summary_chunk_tokens: 12000
