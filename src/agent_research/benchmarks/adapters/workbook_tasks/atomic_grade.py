@@ -85,16 +85,72 @@ def equivalent(expected, actual):
     return True
 
 
+def target_matches(cell, operation, value):
+    if operation == "fill":
+        fill = cell.fill
+        return (fill.patternType == "solid" and fill.fgColor.type == "rgb"
+                and fill.fgColor.rgb[-6:].upper() == value[-6:].upper())
+    if operation in ("bold", "italic"):
+        return bool(getattr(cell.font, operation)) == value
+    current = getattr(cell.alignment, operation)
+    return (bool(current) if operation == "wrapText" else current) == value
+
+
+def cell_state(cell):
+    return (cell.value, cell.data_type, styles(cell))
+
+
+def measure(expected, actual, spec):
+    """Partial-credit modification and non-target preservation for GEPA ranking."""
+    left, top, right, bottom = range_boundaries(spec["range"])
+    target = {(row, column) for row in range(top, bottom + 1)
+              for column in range(left, right + 1)}
+    sheet = spec["sheet"]
+    view = actual[sheet] if sheet in actual.sheetnames else None
+    hits = sum(1 for row, column in target if view is not None and target_matches(
+        view.cell(row, column), spec["operation"], spec["value"]))
+    modification = hits / len(target)
+    preserved = total = 0
+    for name in expected.sheetnames:
+        other = actual[name] if name in actual.sheetnames else None
+        source = expected[name]
+        keys = set(source._cells) | (set(other._cells) if other is not None else set())
+        for key in keys:
+            if name == sheet and key in target:
+                continue
+            total += 1
+            if other is not None and cell_state(source.cell(*key)) == cell_state(other.cell(*key)):
+                preserved += 1
+    return modification, preserved / total if total else 1.0
+
+
 def main():
+    log = Path("/logs/verifier")
+    log.mkdir(parents=True, exist_ok=True)
+    for name in ("reward.txt", "reward.json", "result.json"):
+        (log / name).unlink(missing_ok=True)
     expected = load_workbook("/tests/expected.xlsx")
-    try:
-        actual = load_workbook("/mnt/spreadsheet_output/output.xlsx")
-    except Exception:
-        # Only candidate decoding is counted as a malformed submission.
-        correct = False
-    else:
-        correct = equivalent(expected, actual)
-    Path("/logs/verifier/reward.json").write_text(json.dumps({"reward": int(correct)}))
+    spec = json.loads(Path("/tests/target.json").read_text())
+    output = Path("/mnt/spreadsheet_output/output.xlsx")
+    missing, invalid = not output.is_file(), False
+    reward, modification, regression = 0, 0.0, 0.0
+    if not missing:
+        try:
+            actual = load_workbook(output)
+        except Exception:
+            # Only candidate decoding is counted as a malformed submission.
+            invalid = True
+        else:
+            reward = int(equivalent(expected, actual))
+            modification, regression = measure(expected, actual, spec)
+            if reward:
+                modification = regression = 1.0
+    result = {"modification_accuracy": modification, "regression_accuracy": regression,
+              "accuracy": float(reward), "missing_output": missing, "invalid_output": invalid,
+              "comparison": "attributes"}
+    (log / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    (log / "reward.json").write_text(json.dumps(
+        {"reward": reward, "modification_accuracy": modification, "regression_accuracy": regression}))
 
 
 if __name__ == "__main__":
