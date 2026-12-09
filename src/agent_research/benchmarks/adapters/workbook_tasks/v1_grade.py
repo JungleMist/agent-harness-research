@@ -111,6 +111,8 @@ def run_case(source, submission, work, uid):
 def main():
     sys.path.insert(0, str(Path(__file__).parent))
     root = Path("/tests")
+    # The legacy-kernel sandbox relies on Unix permissions for private fixtures.
+    root.chmod(0o700)
     cfg = json.loads((root / "cases.json").read_text())
     submission = Path("/mnt/spreadsheet_output/solve.py")
     log = Path("/logs/verifier")

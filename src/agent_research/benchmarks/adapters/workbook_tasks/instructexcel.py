@@ -140,6 +140,7 @@ def prepare(args):
                 shutil.copyfile(task / "tests/expected.xlsx", task / "solution/expected.xlsx")
                 common.script(task / "solution/solve.sh", "cp /solution/expected.xlsx /mnt/spreadsheet_output/output.xlsx")
                 shutil.copyfile(common.HERE / "atomic_grade.py", task / "tests/grade.py")
+                common.dump(task / "tests/target.json", spec)
                 sha = hashes[path]
                 row.update(directory=key, group=sha, input_sha256=sha, cases=1, assertion=spec)
                 count += 1
