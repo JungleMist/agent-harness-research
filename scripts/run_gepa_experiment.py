@@ -134,7 +134,7 @@ def run(args):
             per_search_task_limit=len(split["val_active"]) + cfg["search"]["max_eval_calls"],
             held_out_max=3 * len(split["test"]) + 2 * len(split["h3_panel"]),
         )
-    seeds = args.seeds or cfg["search_seeds"]
+    seeds = getattr(args, "seeds", None) or cfg["search_seeds"]
     if not seeds or len(set(seeds)) != len(seeds) or args.workers < 1:
         raise ValueError("Expected distinct search seeds and positive workers")
     for seed in seeds:
