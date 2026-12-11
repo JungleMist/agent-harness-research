@@ -1,0 +1,220 @@
+{
+  "panel_name": "atomic-workbook-heldout-v1",
+  "panel_provenance": "newly_authored_atomic_workbook_fixtures",
+  "train": [],
+  "val": [],
+  "test": [
+    "awh-font-01",
+    "awh-font-02",
+    "awh-font-03",
+    "awh-font-04",
+    "awh-fill-01",
+    "awh-fill-02",
+    "awh-fill-03",
+    "awh-fill-04",
+    "awh-align-01",
+    "awh-align-02",
+    "awh-align-03",
+    "awh-align-04",
+    "awh-dual-01",
+    "awh-dual-02",
+    "awh-dual-03",
+    "awh-dual-04"
+  ],
+  "h3_panel": [
+    "awh-font-01",
+    "awh-font-02",
+    "awh-font-03",
+    "awh-font-04",
+    "awh-fill-01",
+    "awh-fill-02",
+    "awh-fill-03",
+    "awh-fill-04",
+    "awh-align-01",
+    "awh-align-02",
+    "awh-align-03",
+    "awh-align-04",
+    "awh-dual-01",
+    "awh-dual-02",
+    "awh-dual-03",
+    "awh-dual-04"
+  ],
+  "tasks": {
+    "awh-font-01": {
+      "category": "font",
+      "stratum": "font",
+      "source_id": "awh-font-01",
+      "sheet_names": [
+        "q4_revenue_ledger",
+        "regional_rollup"
+      ],
+      "workbook_sha256": "def14869934fa6b1df319c5e77cb6c6b4c5df3ebd76be574630b9a15a417753e",
+      "cluster_id": "awh-font-01"
+    },
+    "awh-font-02": {
+      "category": "font",
+      "stratum": "font",
+      "source_id": "awh-font-02",
+      "sheet_names": [
+        "clinical_cohort",
+        "assay_qc_metrics"
+      ],
+      "workbook_sha256": "71205c6715ea7f9254ad421a3f240effa550e9dad8169924fcd2f78a71b807f5",
+      "cluster_id": "awh-font-02"
+    },
+    "awh-font-03": {
+      "category": "font",
+      "stratum": "font",
+      "source_id": "awh-font-03",
+      "sheet_names": [
+        "fleet_maintenance",
+        "depot_cost_ratios"
+      ],
+      "workbook_sha256": "79bc54c72d136e1bf9ced59fecd49a89e51c595c8e95a665247c4a48b6dabae8",
+      "cluster_id": "awh-font-03"
+    },
+    "awh-font-04": {
+      "category": "font",
+      "stratum": "font",
+      "source_id": "awh-font-04",
+      "sheet_names": [
+        "hydrology_gauges",
+        "basin_discharge"
+      ],
+      "workbook_sha256": "cce135a1426b3b7d41e798e29ff16d44d57f82036ea1abf2f20f96cf0960fe97",
+      "cluster_id": "awh-font-04"
+    },
+    "awh-fill-01": {
+      "category": "fill",
+      "stratum": "fill",
+      "source_id": "awh-fill-01",
+      "sheet_names": [
+        "semiconductor_yield",
+        "wafer_lot_summary"
+      ],
+      "workbook_sha256": "d2d1d82463bde3d3c0c92ede1e3f2727a61315e02c17614f90a0b99dbd676f69",
+      "cluster_id": "awh-fill-01"
+    },
+    "awh-fill-02": {
+      "category": "fill",
+      "stratum": "fill",
+      "source_id": "awh-fill-02",
+      "sheet_names": [
+        "port_container_dwell",
+        "berth_throughput"
+      ],
+      "workbook_sha256": "dfc8d7692ffa141ca502af961b1548456f00c71d2a3e88810c35b140feb13ec7",
+      "cluster_id": "awh-fill-02"
+    },
+    "awh-fill-03": {
+      "category": "fill",
+      "stratum": "fill",
+      "source_id": "awh-fill-03",
+      "sheet_names": [
+        "grid_substation_load",
+        "transformer_margins"
+      ],
+      "workbook_sha256": "e032a94ff4a3d9ccdd9d1eb5716fe0be69e7c947e96d3596531e570d6a132b94",
+      "cluster_id": "awh-fill-03"
+    },
+    "awh-fill-04": {
+      "category": "fill",
+      "stratum": "fill",
+      "source_id": "awh-fill-04",
+      "sheet_names": [
+        "cold_chain_telemetry",
+        "excursion_audit"
+      ],
+      "workbook_sha256": "6311d14620a1dae91be4eed5c7ba18625c31ebd9c0ee933f3c9da85af23d9e06",
+      "cluster_id": "awh-fill-04"
+    },
+    "awh-align-01": {
+      "category": "alignment",
+      "stratum": "alignment",
+      "source_id": "awh-align-01",
+      "sheet_names": [
+        "procurement_vendors",
+        "contract_spend"
+      ],
+      "workbook_sha256": "4cb3a525054f077bfdbc194bb927d18d9f89dffac176ca0552ef7c6b3e15ad6a",
+      "cluster_id": "awh-align-01"
+    },
+    "awh-align-02": {
+      "category": "alignment",
+      "stratum": "alignment",
+      "source_id": "awh-align-02",
+      "sheet_names": [
+        "airport_gate_turns",
+        "runway_schedule"
+      ],
+      "workbook_sha256": "8eb05a7b10ddd1ebfca1a7b06e3deddf9fb19bc508d99b790f5d6786d8567026",
+      "cluster_id": "awh-align-02"
+    },
+    "awh-align-03": {
+      "category": "alignment",
+      "stratum": "alignment",
+      "source_id": "awh-align-03",
+      "sheet_names": [
+        "bioreactor_batches",
+        "harvest_yields"
+      ],
+      "workbook_sha256": "9dbd9a89e2d88f65c984e46935ee3b5a18a3ca00b1dcbca5c3c9f49e584ba066",
+      "cluster_id": "awh-align-03"
+    },
+    "awh-align-04": {
+      "category": "alignment",
+      "stratum": "alignment",
+      "source_id": "awh-align-04",
+      "sheet_names": [
+        "retail_markdown_plan",
+        "margin_impact"
+      ],
+      "workbook_sha256": "d016905645ef8c87054fcb57bc6b15e7d5184a2a1cfdacfadee2b7141e2f01b0",
+      "cluster_id": "awh-align-04"
+    },
+    "awh-dual-01": {
+      "category": "dual_constraint",
+      "stratum": "dual_constraint",
+      "source_id": "awh-dual-01",
+      "sheet_names": [
+        "solar_inverter_fleet",
+        "array_output_kpi"
+      ],
+      "workbook_sha256": "561c27ae0424da4eed3390b11b73bd54f1359745440bd5531d96e302de0f06bb",
+      "cluster_id": "awh-dual-01"
+    },
+    "awh-dual-02": {
+      "category": "dual_constraint",
+      "stratum": "dual_constraint",
+      "source_id": "awh-dual-02",
+      "sheet_names": [
+        "rail_freight_corridor",
+        "tonnage_balance"
+      ],
+      "workbook_sha256": "9a725f0b0317ae71e61b2cba02e9915e81dfac496bbded5ef9e0ac1dca4f1efd",
+      "cluster_id": "awh-dual-02"
+    },
+    "awh-dual-03": {
+      "category": "dual_constraint",
+      "stratum": "dual_constraint",
+      "source_id": "awh-dual-03",
+      "sheet_names": [
+        "underwriting_pool",
+        "loss_ratio_summary"
+      ],
+      "workbook_sha256": "c115dff2896a5796ef41e4b64302c97f3440622f40097112094b14c21031cf2e",
+      "cluster_id": "awh-dual-03"
+    },
+    "awh-dual-04": {
+      "category": "dual_constraint",
+      "stratum": "dual_constraint",
+      "source_id": "awh-dual-04",
+      "sheet_names": [
+        "mining_haul_cycle",
+        "fuel_burn_index"
+      ],
+      "workbook_sha256": "f7aeac514a8e02cb9f9953606462633637f698f2fcf039f52282f75414ee82cf",
+      "cluster_id": "awh-dual-04"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+# Fallback Qwen3.8-27B local vLLM profile (verify active port before capability-floor fallback).
+# max_input_tokens + max_output_tokens = 240,192 <= 256,000 served max_model_len.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/qwen3.8-27b
+  base_url: http://127.0.0.1:8002/v1
+  api_key: "local"
+  cost_tracking: ignore_errors
+  request_timeout: 300
+  retry:
+    retries: 10
+    min_wait: 60
+    max_wait: 180
+  max_input_tokens: 232000
+  max_output_tokens: 8192

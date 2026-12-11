@@ -1,0 +1,40 @@
+# Alternative second cell: Qwen3.5-9B x official SWE-agent (single-arm A).
+shuffle_seed: 42
+evaluation_seed: 42
+search_seeds: [42]
+ratios: [0.35, 0.20, 0.45]
+val_eval_limit: 6
+h3_panel_size: 16
+audit_tasks: 8
+split_file: configs/splits/instructexcel_atomic_historical_split.json
+agent_config: configs/agents/gepa_swe9b_a.yaml
+timing_b_config: null
+prompt_config: configs/prompts/gepa_atomic_c0.yaml
+model_config: configs/models/local_qwen35-9b-256k-safe.yaml
+environment_config: configs/environments/harbor_docker_submission.yaml
+resource_allocation:
+  endpoint_port: 8001
+  endpoint_concurrency: 32
+  exclusive: true
+  recommended_workers:
+    admission: 8
+    search: 8
+    final_eval: 16
+  max_workers: 32
+reflector:
+  model_config: configs/models/featherless_deepseek_v41_flash.yaml
+  output_retries: 2
+search:
+  max_candidates: 3
+  max_eval_calls: 32
+  max_physical_dispatches: 42
+  max_wall_seconds: 7200
+  minibatch_size: 4
+  sample_by_cluster: true
+  min_paired_tasks: 3
+  require_full_validation_panel: true
+  max_cost_usd: null
+  enable_merge: false
+  gate_mode: strict
+  update_mode: targeted
+  feedback_mode: trajectory
