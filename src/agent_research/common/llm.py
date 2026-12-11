@@ -15,7 +15,8 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 REQUEST_DEFAULTS = {"retries": 20, "min_wait": 10.0, "max_wait": 120.0}
 SAMPLING_DEFAULTS = {"temperature": 0, "top_p": 1}
 MODEL_FIELDS = {"seed", "name", "base_url", "api_key", "cost_tracking", "request_timeout", "retry",
-                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "thinking", "enable_thinking", "thinking_token_budget", "resolved"}
+                "max_input_tokens", "max_output_tokens", "temperature", "top_p", "top_k",
+                "thinking", "enable_thinking", "thinking_token_budget", "resolved"}
 API_ONLY_KEYS = {"extra", "message_type", "tags", "is_demo"}
 
 
@@ -28,7 +29,7 @@ def load_project_env(root, loader) -> None:
 def resolve_model_config(settings, model_name=None) -> dict:
     settings = settings or {}
     if not isinstance(settings, dict) or set(settings) - MODEL_FIELDS:
-        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p/thinking/enable_thinking")
+        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p/top_k/thinking/enable_thinking")
     resolved_snapshot = settings.get("resolved", False)
     if type(resolved_snapshot) is not bool:
         raise ValueError("model.resolved must be a boolean")
@@ -67,6 +68,12 @@ def resolve_sampling_config(settings=None) -> dict:
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not math.isfinite(value) or not 0 <= value <= upper):
             raise ValueError(f"model.{field} must be a finite number between 0 and {upper}")
+    # Optional: omitting top_k keeps the endpoint default. vLLM treats 0 and -1 as disabled.
+    if "top_k" in settings:
+        top_k = settings["top_k"]
+        if type(top_k) is not int or top_k < -1:
+            raise ValueError("model.top_k must be an integer >= -1 (0 or -1 disables top-k filtering)")
+        result["top_k"] = top_k
     if "seed" in settings:
         if type(settings["seed"]) is not int:
             raise ValueError("model.seed must be an integer")

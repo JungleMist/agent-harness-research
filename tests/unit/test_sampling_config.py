@@ -30,7 +30,8 @@ class Executor:
 
 @pytest.mark.parametrize("harness", ["mini_swe", "micro"])
 @pytest.mark.parametrize("variant", ["plain", "bash_only", "spreadsheet"])
-@pytest.mark.parametrize("sampling", [{}, {"temperature": 0.4, "top_p": 0.75}])
+@pytest.mark.parametrize("sampling", [{}, {"temperature": 0.4, "top_p": 0.75},
+                                      {"temperature": 0.4, "top_p": 0.75, "top_k": 20}])
 def test_sampling_reaches_all_harness_requests_and_serialized_config(tmp_path, monkeypatch, harness, variant, sampling):
     profiles = {"plain": "mini_swe_harbor", "bash_only": "mini_swe", "spreadsheet": "spreadsheetbench_swe"}
     config, _ = compose_config(ROOT / "configs/agents" / f"{profiles[variant]}.yaml")
@@ -93,10 +94,17 @@ def test_model_profiles_and_snapshot_keep_sampling(tmp_path):
 
 
 @pytest.mark.parametrize("settings", [{"temperature": None}, {"temperature": True}, {"temperature": -1},
-    {"temperature": float("nan")}, {"temperature": 3}, {"top_p": "1"}, {"top_p": 1.1}, {"top_p": False}])
+    {"temperature": float("nan")}, {"temperature": 3}, {"top_p": "1"}, {"top_p": 1.1}, {"top_p": False},
+    {"top_k": None}, {"top_k": -2}, {"top_k": 1.5}, {"top_k": True}, {"top_k": "20"}])
 def test_invalid_sampling_is_rejected(settings):
     with pytest.raises(ValueError, match="model\\."):
         resolve_sampling_config(settings)
+
+
+def test_top_k_is_optional():
+    assert "top_k" not in resolve_sampling_config({})
+    assert resolve_sampling_config({"top_k": 0})["top_k"] == 0
+    assert resolve_sampling_config({"top_k": 50})["top_k"] == 50
 
 
 def test_thinking_default_sends_no_parameter():
