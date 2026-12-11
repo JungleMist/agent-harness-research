@@ -68,16 +68,27 @@ def run(args):
     policy = ["reward", "mean(modification_accuracy,regression_accuracy)"]
     if previous and previous.get("score_order") != policy and any(output.glob("seed_*/**/search/*")):
         raise ValueError("Existing search used an earlier scoring protocol; use a new output directory")
-    split = (
-        read(output / "split_manifest.json")
-        if previous
-        else split_dataset(
+    split_source = getattr(args, "split_file", None) or (ROOT / cfg["split_file"] if cfg.get("split_file") else None)
+    if previous:
+        split = read(output / "split_manifest.json")
+    elif split_source is not None:
+        split = read(Path(split_source).expanduser().resolve())
+        for split_key in ("train", "val_active", "test"):
+            missing_tasks = [t for t in split.get(split_key, []) if not (dataset / t / "task.toml").is_file()]
+            if missing_tasks:
+                raise FileNotFoundError(f"Frozen split {split_key} missing tasks in {dataset}: {missing_tasks}")
+    else:
+        split = split_dataset(
             dataset,
             smoke=args.smoke,
             **{k: cfg[k] for k in ("ratios", "shuffle_seed", "val_eval_limit", "h3_panel_size")},
         )
-    )
-    profiles = {k: ROOT / cfg[key] for k, key in (("A", "agent_config"), ("B", "timing_b_config"))}
+    if cfg.get("timing_b_config"):
+        profiles = {k: ROOT / cfg[key] for k, key in (("A", "agent_config"), ("B", "timing_b_config"))}
+    else:
+        if args.phase in {"h3", "all", "search-both"}:
+            raise ValueError(f"timing_b_config is required for phase {args.phase}")
+        profiles = {"A": ROOT / cfg["agent_config"]}
     model = ROOT / cfg["model_config"]
     reflector_path = ROOT / (cfg["reflector"]["model_config"] or cfg["model_config"])
     snapshots = output / "config_snapshot"
@@ -98,15 +109,16 @@ def run(args):
         for k, (c, _) in resolved.items()
     }
     initial = Candidate("c0", mechanisms["A"].slots)
-    comparable = []
-    for c, _ in resolved.values():
-        c = deepcopy(c)
-        for ext in c["extensions"]:
-            if ext["name"] == "gepa_context":
-                ext.pop("trigger", None)
-        comparable.append(c)
-    if comparable[0] != comparable[1] or mechanisms["A"].trigger == mechanisms["B"].trigger:
-        raise ValueError("The A and B profiles must differ only in reminder timing")
+    if len(profiles) == 2:
+        comparable = []
+        for c, _ in resolved.values():
+            c = deepcopy(c)
+            for ext in c["extensions"]:
+                if ext["name"] == "gepa_context":
+                    ext.pop("trigger", None)
+            comparable.append(c)
+        if comparable[0] != comparable[1] or mechanisms["A"].trigger == mechanisms["B"].trigger:
+            raise ValueError("The A and B profiles must differ only in reminder timing")
     effective_seed = (
         previous.get("seed_preset") or cfg.get("seed_preset", "weak")
         if previous
@@ -187,9 +199,13 @@ def run(args):
 
     audit = output / "audit.json"
     audit_arms = ("A", "B") if args.phase in {"h3", "all", "search-both"} else ("A",)
+    skip_audit = args.phase == "search" and cfg.get("audit_tasks") == 0
     reset_audit = previous and previous.get("score_order") != policy
     report = read(audit) if audit.exists() and not reset_audit else {}
     for arm in audit_arms:
+        if skip_audit:
+            report[arm] = {"admitted": True, "skipped_by_protocol": True, "audit_tasks": 0}
+            continue
         if arm not in report:
             config = resolved[arm][0]
             report[arm] = run_canary_check(config["prompts"], mechanisms[arm].trigger, initial.slots)
@@ -206,6 +222,8 @@ def run(args):
             report[arm]["observed_slots"] = sorted({k for r in sample for k in r.score.exposed_slots})
             report[arm]["baseline_pass_and_fail"] = {0.0, 1.0} <= {r.score.reward for r in sample}
     for arm in audit_arms:
+        if skip_audit:
+            continue
         rows = [EvalScore(**row) for row in report[arm]["training_baseline"]]
         report[arm].update(baseline_admission(rows, smoke=args.smoke))
     save(audit, report)
@@ -226,8 +244,14 @@ def run(args):
         gate_mode = options.pop("gate_mode", "strict")
         second_batch = options.pop("second_batch", None)
         budget_checkpoints = options.pop("budget_checkpoints", None)
+        sample_by_cluster = options.pop("sample_by_cluster", False)
+        min_paired_tasks = options.pop("min_paired_tasks", 1)
+        require_full_validation_panel = options.pop("require_full_validation_panel", False)
+        max_physical_dispatches = options.pop("max_physical_dispatches", None)
+        max_wall_seconds = options.pop("max_wall_seconds", None)
         reflector = ReflectorTransport(
-            reflector_path, profiles[arm], root / arm / "reflection_cost.json", args.smoke
+            reflector_path, profiles[arm], root / arm / "reflection_cost.json", args.smoke,
+            max_calls=cfg["reflector"].get("max_calls"),
         )
         mutator = ReflectiveMutator(
             reflector,
@@ -236,8 +260,9 @@ def run(args):
             output_retries=cfg["reflector"]["output_retries"],
             specs=[SlotSpec(k, v) for k, v in mechanisms[arm].slot_max_chars.items()],
         )
+        ev = evaluator(arm, root / arm / "trials")
         GepaEngine(
-            evaluator(arm, root / arm / "trials"),
+            ev,
             mutator,
             directory,
             seed=seed,
@@ -245,6 +270,11 @@ def run(args):
             gate_mode=gate_mode,
             second_batch=second_batch,
             budget_checkpoints=budget_checkpoints,
+            sample_by_cluster=sample_by_cluster,
+            min_paired_tasks=min_paired_tasks,
+            require_full_validation_panel=require_full_validation_panel,
+            max_physical_dispatches=max_physical_dispatches,
+            max_wall_seconds=max_wall_seconds,
             **options,
         ).run(
             initial,
@@ -259,6 +289,7 @@ def run(args):
             directory / "search_cost.json",
             dict(
                 task_evaluations=len(rows),
+                physical_dispatches=ev.physical_dispatches,
                 task_usage={
                     k: {
                         "known_sum": sum(r["score"][k] for r in rows if r["score"][k] is not None),
@@ -269,6 +300,7 @@ def run(args):
                 reflection_usage=[r.get("usage") for r in reflector.calls],
                 attempts=sum(r["score"]["attempt_count"] for r in rows),
                 reflection_calls=len(reflector.calls),
+                reflection_call_limit=reflector.max_calls,
                 known_cost_usd=sum(c for c in costs if c is not None),
                 cost_coverage=sum(c is not None for c in costs) / len(costs),
             ),
@@ -333,6 +365,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--phase", choices=("audit", "search", "search-both", "evaluate", "h3", "all"),
                    default="all")
+    p.add_argument("--split-file", type=Path, default=None)
     p.add_argument("--seed-preset", choices=("weak", "standard", "strong"), default=None)
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--seeds", type=int, nargs="+", help="runtime subset of search seeds")

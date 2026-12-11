@@ -6,14 +6,24 @@ def aggregate(scores):
 
 
 class ParetoArchive:
-    def __init__(self):
+    def __init__(self, *, require_full_panel: bool = False, expected_tasks=None):
         self.pool = {}
         self.rows = {}
+        self.require_full_panel = require_full_panel
+        self.expected_tasks = set(expected_tasks) if expected_tasks is not None else None
 
     def add(self, candidate, scores):
         row = {s.task_id: s for s in scores}
         common = {t for t, s in row.items() if s.search_key is not None}
-        if self.rows:
+        if self.require_full_panel:
+            required = (
+                self.expected_tasks
+                if self.expected_tasks is not None
+                else (set(next(iter(self.rows.values())).keys()) if self.rows else set(row.keys()))
+            )
+            if not required or common != required:
+                return False
+        elif self.rows:
             common &= next(iter(self.rows.values())).keys()
         if not common:
             return False
