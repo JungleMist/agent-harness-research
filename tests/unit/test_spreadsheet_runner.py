@@ -44,6 +44,9 @@ def test_single_task_accepts_current_files_and_changes_during_run(tmp_path, monk
     instruction = task / "instruction.md"
     instruction.write_text("current instruction")
     output = tmp_path / "output"
+    model_config = tmp_path / "model.yaml"
+    model_config.write_text(yaml.safe_dump({"model": {"name": "openai/test", "temperature": 0.3,
+                                                      "top_p": 1, "top_k": 20}}))
 
     async def job_run():
         started = json.loads((output / "run_protocol.json").read_text())
@@ -58,10 +61,13 @@ def test_single_task_accepts_current_files_and_changes_during_run(tmp_path, monk
         assert config.artifacts[0].source == "/mnt/spreadsheet_output"
         override = yaml.safe_load((output / "mini_swe.override.yaml").read_text())
         assert override["agent"]["command_timeout_seconds"] == command_timeout
+        assert override["model"]["temperature"] == 0.3
+        assert override["model"]["top_k"] == 20
         return SimpleNamespace(run=job_run, job_dir=config.jobs_dir/"job", add_hook=lambda *args: None)
 
     monkeypatch.setattr(runner, "Job", SimpleNamespace(create=create))
-    assert asyncio.run(runner.run(task, output, "offline/stub", 8, 60, command_timeout, smoke=True)) == []
+    assert asyncio.run(runner.run(task, output, "offline/stub", 8, 60, command_timeout,
+                                  smoke=True, model_config=model_config)) == []
     record = json.loads((output / "run_protocol.json").read_text())
     assert record["run_status"] == "completed"
     assert record["command_timeout"] == command_timeout

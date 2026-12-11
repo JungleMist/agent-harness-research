@@ -1090,6 +1090,21 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 - **Harbor 桥接与三套 Harness 接入**：`src/agent_research/optimizations/skillopt_context/` 通过 `<agent_skill>` 常驻前缀（默认 `system`，可选 `instance`）零开销注入并记录完整出站曝光日志与压缩留存 Canary；同步接入 `mini_swe`、`micro`、`swe_agent` 及 Harbor ATIF 同步。
 - **同构对照配置与运行入口**：`configs/prompts/skillopt_swe{,_standard,_strong}.yaml` 与 GEPA 三档种子共用完全相同的最小模板骨架与 8,400 字符上限；`configs/experiments/skillopt_v1*.yaml` 与 `scripts/run_skillopt_experiment.py` 复用 `split_manifest.json` 簇切分、128 次评估预算与 §8.2 字典序配对指标；`run_harbor_task.py` 与 `run_benchmark.py` 新增 `--skillopt-skill` 支持直接加载 `best_skill.md` 做跨模型/跨 Harness 迁移评测。
 
+## 2026-12-09：采样扫描（temperature × top_k）
+
+- 模型配置新增可选 `model.top_k`：整数且 >= -1；0 或 -1 表示关闭 top-k 过滤（vLLM 语义）。未配置时不发送该字段，保持端点默认。公共采样解析将其传入请求，`run_harbor_task.py` 生成的 `mini_swe.override.yaml` 不再丢失该字段。
+- 新增 `scripts/run_sampling_sweep.py`：固定 agent（`mini_swe_v2`）、prompt、预算与 seed，对每个模型/数据集运行完整网格。默认温度为 0.3/0.7、top_k 为 0/20/50，另加 temp=0 的贪心基线；`top_p` 固定为 1。Qwen3.5-4B 使用 8000 端口，Qwen3.5-9B 使用 8001 端口，默认 `--workers 16`。
+- 每格输出到 `<output>/<model>/<dataset>/<cell>/`，并生成 `experiment_config.json`、`sweep_summary.json` 与按题配对的 `comparison.json`；支持 `--dry-run` 与 `--resume`。
+- 验证：采样与单题 runner 定向测试 42 passed；两模型 × 两数据集 × 7 格共 28 个 dry-run 通过；9B 单题实跑（temp=0.3, top_k=20, seed=42）提交成功，trajectory 的 model_kwargs 记录了 top_k。
+
+## 2026-12-11：GEPA 样式保留门控与提交后一次修复
+
+- `src/gepa/gates.py` 新增可离线回放的 `atomic_preserving` 训练门控及部署准入：完整配对保留分、严格净负拒绝、打平时连续分与修正修改增量为正、目标格/非目标保留约束；原始分和修正分分别保存。`GepaEngine` 另写 `deployment_admission.json`，不能把训练晋级或验证入档当作可部署证据。
+- `post_submission_repair` 是 mini-SWE + `ssb-tools` 的原子工作簿扩展。共享检查器 `resources/atomic_workbook_checker.py` 只读取题面、输入和提交工作簿，按语义检查目标修改、同格非目标属性及范围外内容；首次提交保留 V1，确定失败时最多追加一次 bash 修复，随后确定性复检。可读的 V2 即使复检失败也被选中，只有不可读或中断才恢复 V1；没有第二次模型修复或按隐藏分数选版本。
+- R 使用 `configs/agents/gepa_swe_repair.yaml`；`configs/environments/harbor_docker_repair.yaml` 额外把完整 `/mnt/spreadsheet_output` 收集到 `submission_full/`，保留 `r_arm/v1.xlsx`、`v2.xlsx`、两份检查报告和 `state.json`。修复查询使用保留原始轨迹的精简确定性上下文，不额外触发压缩摘要请求；主体、修复、反思和传输重试分别记账。
+- `scripts/replay_atomic_gates.py`、`verify_repair_offline.py` 提供零推理历史验收；`analyze_repair_development.py`、`prepare_gate_repair_final.py` 分别执行真实开发停线和按准入锁定终评。本轮 B/R 与 seed 43 新搜索使用旧短 weak C₀（槽哈希 `0ae4c5c8…`），不要与此前原子实验的长 C₀（`bb0cf9cc…`）混用。终评支持共享 B 的 B/G/R 三臂逐题表和分对推进门槛；首轮不做 G+R，也不推断交互作用。
+- 本轮实际结果见 `results/gepa-gate-repair-20261211/experiment_summary.json`：R 开发 8/8 可评分、3 次触发、2 次 bash 修复、0 次“V1 严格失败→最终严格通过”、0 次误报/伤害，记为证据不足并停止。G seed 43 完成 3 提案，c1/c3 因连续分无正增量拒绝，c2 入档；c2 六题验证为 0 赢 0 输 6 平，连续分 +4.17pp、同格保留 +8.33pp，但无严格净胜，部署准入失败。两条路线均未获终评许可，12 题终评为 0 次；实际主体派发 41、反思 5、R 额外修复请求 3，上下文超限 0。该结果不作统计显著性或真实工作簿泛化结论。
+
 ### 2026-12-11 · InstructExcel 工作簿任务扩充
 
 原子操作扩充版含 56 题、32 个工作簿，目录为 `datasets/instructexcel-workbook-atomic-expanded`。历史 28 题仍可通过原目录复现。**instructExcel 派生的公式题**单独放在 `datasets/instructexcel-derived-formulas`，共 13 题、5 个工作簿。公式评分检查原输入及两组变化输入上的重算结果。生成命令、类别数量、评分规则与现有划分见[数据准备说明](docs/data_preparation/workbook_benchmarks.md)。

@@ -37,6 +37,8 @@ class ReflectiveMutator:
                 item.update(
                     delivery=r.score.delivery, instruction=r.instruction, actions=r.actions, errors=r.errors
                 )
+                if r.diagnostics:
+                    item["diagnostics"] = list(r.diagnostics)
             feedback.append(item)
         request = dict(
             instruction="Improve the instruction text. Return only a JSON object with these slot keys.",

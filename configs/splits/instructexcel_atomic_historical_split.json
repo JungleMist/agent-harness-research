@@ -1,0 +1,556 @@
+{
+  "train": [
+    "ie-04387",
+    "ie-04388",
+    "ie-04153",
+    "ie-04154",
+    "ie-03411",
+    "ie-01011",
+    "ie-01253",
+    "ie-06229",
+    "ie-00954",
+    "ie-00734"
+  ],
+  "val": [
+    "ie-05197",
+    "ie-05198",
+    "ie-07414",
+    "ie-00097",
+    "ie-07652",
+    "ie-00080"
+  ],
+  "test": [
+    "ie-00204",
+    "ie-04475",
+    "ie-04476",
+    "ie-04477",
+    "ie-04478",
+    "ie-04479",
+    "ie-05675",
+    "ie-05679",
+    "ie-06201",
+    "ie-04454",
+    "ie-06924",
+    "ie-06314"
+  ],
+  "tasks": {
+    "ie-00080": {
+      "category": "wrapText",
+      "source_id": "ie-00080",
+      "sheet_names": [
+        "instructions",
+        "budget template",
+        "budget item"
+      ],
+      "workbook_sha256": "dd55d4dfa85a5ee2a6b7ca8b85ce768c9908464ab250a808b8310ad5e2b9dcc1",
+      "cluster_id": "ie-00080"
+    },
+    "ie-00097": {
+      "category": "wrapText",
+      "source_id": "ie-00097",
+      "sheet_names": [
+        "cvs"
+      ],
+      "workbook_sha256": "c1af52e186b499563eb48f617d79a8595ae5a293f144bf2eb3fa3fbc56dfab50",
+      "cluster_id": "ie-00097"
+    },
+    "ie-00204": {
+      "category": "wrapText",
+      "source_id": "ie-00204",
+      "sheet_names": [
+        "sheet1",
+        "sheet2",
+        "sheet3"
+      ],
+      "workbook_sha256": "360ef1d68713ae188ea1b0ac53a947a1e18d236d07ab24a74c8c61efd89bcbe4",
+      "cluster_id": "ie-00204"
+    },
+    "ie-00734": {
+      "category": "wrapText",
+      "source_id": "ie-00734",
+      "sheet_names": [
+        "calculator",
+        "group lists",
+        "sheet3"
+      ],
+      "workbook_sha256": "d6a8960dccce3cc9f614a95d5a0650ed5c0843e973a427d2d88ae38821c4c1fc",
+      "cluster_id": "ie-00734"
+    },
+    "ie-00954": {
+      "category": "wrapText",
+      "source_id": "ie-00954",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "f07029f7947620f4bf6c74df991f19fdadc0ea2caf49eabb56be5bac73aa4304",
+      "cluster_id": "ie-00954"
+    },
+    "ie-01011": {
+      "category": "wrapText",
+      "source_id": "ie-01011",
+      "sheet_names": [
+        "targetscan7"
+      ],
+      "workbook_sha256": "8923497ea6b859d73ba9e326e853dcf6ed5c009dff8cbb8019547a9c82f1b13c",
+      "cluster_id": "ie-01011"
+    },
+    "ie-01253": {
+      "category": "wrapText",
+      "source_id": "ie-01253",
+      "sheet_names": [
+        "bom",
+        "history"
+      ],
+      "workbook_sha256": "a815278c6add261c21746bd01aa4078b252cea7f0c193deb01e3a4250af8be16",
+      "cluster_id": "ie-01253"
+    },
+    "ie-03411": {
+      "category": "wrapText",
+      "source_id": "ie-03411",
+      "sheet_names": [
+        "bid specs"
+      ],
+      "workbook_sha256": "eaf1b7243076632cbeef1f234dd5eb2369c35194d46e8a0522df2abd2f7ff734",
+      "cluster_id": "ie-03411"
+    },
+    "ie-04153": {
+      "category": "bold",
+      "source_id": "ie-04153",
+      "sheet_names": [
+        "2022 calculator",
+        "ratetable"
+      ],
+      "workbook_sha256": "a6a16b96c562da3b35addd1d8ca65a0b9928cf6aab3527344181c2d8c38551da",
+      "cluster_id": "ie-04153"
+    },
+    "ie-04154": {
+      "category": "bold",
+      "source_id": "ie-04154",
+      "sheet_names": [
+        "2022 calculator",
+        "ratetable"
+      ],
+      "workbook_sha256": "a6a16b96c562da3b35addd1d8ca65a0b9928cf6aab3527344181c2d8c38551da",
+      "cluster_id": "ie-04153"
+    },
+    "ie-04387": {
+      "category": "fill",
+      "source_id": "ie-04387",
+      "sheet_names": [
+        "timesheet log"
+      ],
+      "workbook_sha256": "1c3ab137253ef68e740ddea229cc157deee7193c1efa142de92bbd07e7fde29e",
+      "cluster_id": "ie-04387"
+    },
+    "ie-04388": {
+      "category": "italic",
+      "source_id": "ie-04388",
+      "sheet_names": [
+        "timesheet log"
+      ],
+      "workbook_sha256": "1c3ab137253ef68e740ddea229cc157deee7193c1efa142de92bbd07e7fde29e",
+      "cluster_id": "ie-04387"
+    },
+    "ie-04454": {
+      "category": "italic",
+      "source_id": "ie-04454",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "d866980defc7d77597891427282117a4caf1763095cab65c140ba4244821f509",
+      "cluster_id": "ie-04454"
+    },
+    "ie-04475": {
+      "category": "wrapText",
+      "source_id": "ie-04475",
+      "sheet_names": [
+        "sheet1",
+        "sheet3",
+        "sheet2"
+      ],
+      "workbook_sha256": "20eed0c76a51a18ffff19f93ef0cb101d1d514032fa8a474c3a762916b7fc408",
+      "cluster_id": "ie-00204"
+    },
+    "ie-04476": {
+      "category": "wrapText",
+      "source_id": "ie-04476",
+      "sheet_names": [
+        "sheet1",
+        "sheet3",
+        "sheet2"
+      ],
+      "workbook_sha256": "20eed0c76a51a18ffff19f93ef0cb101d1d514032fa8a474c3a762916b7fc408",
+      "cluster_id": "ie-00204"
+    },
+    "ie-04477": {
+      "category": "wrapText",
+      "source_id": "ie-04477",
+      "sheet_names": [
+        "sheet1",
+        "sheet3",
+        "sheet2"
+      ],
+      "workbook_sha256": "20eed0c76a51a18ffff19f93ef0cb101d1d514032fa8a474c3a762916b7fc408",
+      "cluster_id": "ie-00204"
+    },
+    "ie-04478": {
+      "category": "wrapText",
+      "source_id": "ie-04478",
+      "sheet_names": [
+        "sheet1",
+        "sheet3",
+        "sheet2"
+      ],
+      "workbook_sha256": "20eed0c76a51a18ffff19f93ef0cb101d1d514032fa8a474c3a762916b7fc408",
+      "cluster_id": "ie-00204"
+    },
+    "ie-04479": {
+      "category": "wrapText",
+      "source_id": "ie-04479",
+      "sheet_names": [
+        "sheet1",
+        "sheet3",
+        "sheet2"
+      ],
+      "workbook_sha256": "20eed0c76a51a18ffff19f93ef0cb101d1d514032fa8a474c3a762916b7fc408",
+      "cluster_id": "ie-00204"
+    },
+    "ie-05197": {
+      "category": "bold",
+      "source_id": "ie-05197",
+      "sheet_names": [
+        "denver",
+        "jeffco",
+        "arapahoe",
+        "boulder"
+      ],
+      "workbook_sha256": "7efbe6e5f757de636bd272c11e3c8ed5b16af11663ca639c42097bd0c6befef1",
+      "cluster_id": "ie-05197"
+    },
+    "ie-05198": {
+      "category": "fill",
+      "source_id": "ie-05198",
+      "sheet_names": [
+        "denver",
+        "jeffco",
+        "arapahoe",
+        "boulder"
+      ],
+      "workbook_sha256": "7efbe6e5f757de636bd272c11e3c8ed5b16af11663ca639c42097bd0c6befef1",
+      "cluster_id": "ie-05197"
+    },
+    "ie-05675": {
+      "category": "fill",
+      "source_id": "ie-05675",
+      "sheet_names": [
+        "sheet1",
+        "sheet2",
+        "sheet3"
+      ],
+      "workbook_sha256": "2e68b4d7d2d7ef674d7b22a100fd4465eeb16a14e5b27d9caaa7ad20b9687cea",
+      "cluster_id": "ie-00204"
+    },
+    "ie-05679": {
+      "category": "fill",
+      "source_id": "ie-05679",
+      "sheet_names": [
+        "sheet1",
+        "sheet2",
+        "sheet3"
+      ],
+      "workbook_sha256": "2e68b4d7d2d7ef674d7b22a100fd4465eeb16a14e5b27d9caaa7ad20b9687cea",
+      "cluster_id": "ie-00204"
+    },
+    "ie-06201": {
+      "category": "bold",
+      "source_id": "ie-06201",
+      "sheet_names": [
+        "sheet1",
+        "sheet2",
+        "sheet3"
+      ],
+      "workbook_sha256": "24f71a99c439bd31ee7ff9ba94739e4df29a3d96c1895ffdcc0c2f421b43e8a4",
+      "cluster_id": "ie-00204"
+    },
+    "ie-06229": {
+      "category": "bold",
+      "source_id": "ie-06229",
+      "sheet_names": [
+        "annual assets",
+        "email",
+        "social",
+        "newsletter banner ads",
+        "projects",
+        "results"
+      ],
+      "workbook_sha256": "93156929ca6e1120f8b6ca5dd228a75077a6118fbc3f2155971b46744c5d4fad",
+      "cluster_id": "ie-06229"
+    },
+    "ie-06314": {
+      "category": "bold",
+      "source_id": "ie-06314",
+      "sheet_names": [
+        "datadownload"
+      ],
+      "workbook_sha256": "aab079d85819cddb2aef039b2a1124a03bf337e6f522ce580e758be19f6e9f2e",
+      "cluster_id": "ie-06314"
+    },
+    "ie-06924": {
+      "category": "bold",
+      "source_id": "ie-06924",
+      "sheet_names": [
+        "datasets summary (this study)",
+        "datasets parameters",
+        "datasets usage per analysis"
+      ],
+      "workbook_sha256": "9d3408547b722bad3c2788cfd125b85012324ddff0be4d368e326d936f08d674",
+      "cluster_id": "ie-06924"
+    },
+    "ie-07414": {
+      "category": "italic",
+      "source_id": "ie-07414",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "1e7f257bb6d9720c882191c2faa8eaf540f3ba6835318a6c0e8daa994e765549",
+      "cluster_id": "ie-07414"
+    },
+    "ie-07652": {
+      "category": "bold",
+      "source_id": "ie-07652",
+      "sheet_names": [
+        "ext. fig. 3b",
+        "ext. fig. 3c"
+      ],
+      "workbook_sha256": "1c1d549c5be8ce0be4c76c50613d4134fb0324737e2b06234b771c011cdd49b2",
+      "cluster_id": "ie-07652"
+    }
+  },
+  "group_evidence": [
+    [
+      "ie-00204",
+      "ie-04475",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-04476",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-04477",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-04478",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-04479",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-00204",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-04153",
+      "ie-04154",
+      "identical_bytes"
+    ],
+    [
+      "ie-04387",
+      "ie-04388",
+      "identical_bytes"
+    ],
+    [
+      "ie-04475",
+      "ie-04476",
+      "identical_bytes"
+    ],
+    [
+      "ie-04475",
+      "ie-04477",
+      "identical_bytes"
+    ],
+    [
+      "ie-04475",
+      "ie-04478",
+      "identical_bytes"
+    ],
+    [
+      "ie-04475",
+      "ie-04479",
+      "identical_bytes"
+    ],
+    [
+      "ie-04475",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-04475",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-04475",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-04476",
+      "ie-04477",
+      "identical_bytes"
+    ],
+    [
+      "ie-04476",
+      "ie-04478",
+      "identical_bytes"
+    ],
+    [
+      "ie-04476",
+      "ie-04479",
+      "identical_bytes"
+    ],
+    [
+      "ie-04476",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-04476",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-04476",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-04477",
+      "ie-04478",
+      "identical_bytes"
+    ],
+    [
+      "ie-04477",
+      "ie-04479",
+      "identical_bytes"
+    ],
+    [
+      "ie-04477",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-04477",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-04477",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-04478",
+      "ie-04479",
+      "identical_bytes"
+    ],
+    [
+      "ie-04478",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-04478",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-04478",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-04479",
+      "ie-05675",
+      "sheet_names"
+    ],
+    [
+      "ie-04479",
+      "ie-05679",
+      "sheet_names"
+    ],
+    [
+      "ie-04479",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-05197",
+      "ie-05198",
+      "identical_bytes"
+    ],
+    [
+      "ie-05675",
+      "ie-05679",
+      "identical_bytes"
+    ],
+    [
+      "ie-05675",
+      "ie-06201",
+      "sheet_names"
+    ],
+    [
+      "ie-05679",
+      "ie-06201",
+      "sheet_names"
+    ]
+  ],
+  "smoke_task_fallback": false,
+  "ambiguous_near_duplicates": [],
+  "val_active": [
+    "ie-00080",
+    "ie-05197",
+    "ie-07414",
+    "ie-05198",
+    "ie-00097",
+    "ie-07652"
+  ],
+  "h3_panel": [
+    "ie-04479",
+    "ie-06201",
+    "ie-04475",
+    "ie-05679",
+    "ie-00204",
+    "ie-04454",
+    "ie-06924",
+    "ie-04476",
+    "ie-04478",
+    "ie-05675",
+    "ie-06314",
+    "ie-04477"
+  ],
+  "shuffle_seed": 42,
+  "target_ratios": [
+    0.35,
+    0.2,
+    0.45
+  ]
+}

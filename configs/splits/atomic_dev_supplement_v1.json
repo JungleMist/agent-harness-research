@@ -1,0 +1,42 @@
+{
+  "panel_name": "atomic-workbook-dev-supplement-v1",
+  "panel_provenance": "dev_supplement_dual_constraint",
+  "train": [
+    "awd-dual-01",
+    "awd-dual-02",
+    "awd-dual-03",
+    "awd-dual-04"
+  ],
+  "val": [],
+  "val_active": [],
+  "test": [],
+  "h3_panel": [],
+  "tasks": {
+    "awd-dual-01": {
+      "category": "dual_constraint",
+      "source_id": "awd-dual-01",
+      "cluster_id": "awd-dual-01",
+      "workbook_sha256": "25a911bce48b4a78f7df026f4f83702142dbf9a6c5c07863daec63badde2abba"
+    },
+    "awd-dual-02": {
+      "category": "dual_constraint",
+      "source_id": "awd-dual-02",
+      "cluster_id": "awd-dual-02",
+      "workbook_sha256": "93cf3872f6e5d8a0bf4e2fa662078e23684c89721e7ef50917c05f4460ee918b"
+    },
+    "awd-dual-03": {
+      "category": "dual_constraint",
+      "source_id": "awd-dual-03",
+      "cluster_id": "awd-dual-03",
+      "workbook_sha256": "27c87d1caa5509d5032ca39fb700c88d3e5316669ad038f6db48165e8d3339c6"
+    },
+    "awd-dual-04": {
+      "category": "dual_constraint",
+      "source_id": "awd-dual-04",
+      "cluster_id": "awd-dual-04",
+      "workbook_sha256": "8bbbc27e88f7294334d2a277a44d3054c3d9e87ed5608f7df78b69b4902fd503"
+    }
+  },
+  "shuffle_seed": 42,
+  "target_ratios": [0.35, 0.2, 0.45]
+}

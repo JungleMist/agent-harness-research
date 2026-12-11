@@ -93,9 +93,13 @@ class EvalScore:
 
     delivery: str = "unknown"
     exit_status: str = ""
+    diagnostics: tuple = ()
     model_responded: bool = False
 
     reward_only: bool = False
+    target_style_preservation: float | None = None
+    outcome_category: str = ""
+    post_submission_repair: dict | None = None
 
     @property
     def continuous_tiebreaker(self):
@@ -120,6 +124,7 @@ class TaskRollout:
     actions: tuple = ()
     errors: tuple = ()
     exit_status: str = ""
+    diagnostics: tuple = ()
 
 
 class ChatClient(Protocol):

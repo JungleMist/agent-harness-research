@@ -280,6 +280,42 @@ def test_second_batch_accepts_after_low_coverage(tmp_path):
     assert event["gate"]["combined_coverage"] >= 0.5
 
 
+def test_atomic_preserving_gate_rejects_uncorrected_modification_gain(tmp_path):
+    train = ["ie-04388", "ie-06229", "ie-01011", "ie-03411"]
+    validation = [f"v{i}" for i in range(6)]
+
+    class Evaluator:
+        def evaluate(self, candidate, tasks, *, stage, seed):
+            rows = []
+            for task in tasks:
+                if stage == "validation" or task != "ie-03411":
+                    score = EvalScore(task, "completed", 1.0, 1.0, 1.0,
+                                      target_style_preservation=1.0, exposed_slots=["system_role"])
+                elif candidate == C0:
+                    score = EvalScore(task, "completed", 0.0, 0.0, 1.0,
+                                      target_style_preservation=0.0, exposed_slots=["system_role"])
+                else:
+                    score = EvalScore(task, "completed", 0.0, 1.0, 1.0,
+                                      target_style_preservation=0.0, exposed_slots=["system_role"])
+                rows.append(TaskRollout(score, instruction=task))
+            return rows
+
+    engine = GepaEngine(
+        Evaluator(), ReflectiveMutator(lambda prompt: '{"system_role":"rewritten"}'),
+        tmp_path, seed=43, config_sha256="new-gate-namespace", max_candidates=1,
+        max_eval_calls=8, minibatch_size=4, gate_mode="atomic_preserving",
+        min_paired_tasks=3, require_full_validation_panel=True,
+    )
+    assert engine.run(C0, train, validation, train_clusters={task: task for task in train}) == C0
+    event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
+    policy = event["gate"]["atomic_policy"]
+    assert event["status"] == "gate_rejected"
+    assert event["rejection_reason"] == "corrected_modification_delta_not_positive"
+    assert policy["raw_metrics"]["modification_delta"] == 0.25
+    assert policy["corrected_modification_delta"] == 0.0
+    assert not json.loads((tmp_path / "deployment_admission.json").read_text())["admitted"]
+
+
 def test_second_batch_budget_shortage_keeps_parent(tmp_path):
     class Evaluator:
         def __init__(self):
