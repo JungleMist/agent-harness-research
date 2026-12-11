@@ -1,0 +1,8 @@
+{
+  "codebuddy_version": "2.109.3",
+  "node_version": "v22.16.0",
+  "platform": "Linux",
+  "machine": "aarch64",
+  "fourth_write_visible_at_third_timeout": true,
+  "qualification": "failed_native_command_order"
+}

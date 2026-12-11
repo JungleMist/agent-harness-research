@@ -7,6 +7,11 @@ from importlib import import_module
 
 DEFAULT_HARNESS = "mini_swe"
 HARNESSES = {
+    "codebuddy": {
+        "manifest": "agent_research.agents.codebuddy.manifest:MANIFEST",
+        "adapter": "agent_research.agents.codebuddy.adapter:CodeBuddyAdapter",
+        "harbor_agent": "agent_research.benchmarks.harbor_agent:ResearchCodeBuddyAgent",
+    },
     "mini_swe": {
         "manifest": "agent_research.agents.mini_swe.manifest:MANIFEST",
         "adapter": "agent_research.agents.mini_swe.adapter:MiniSweAdapter",

@@ -1,0 +1,178 @@
+{
+  "scenario": "stop_at_third",
+  "requests": [
+    {
+      "path": "/v1/chat/completions",
+      "model": "probe",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "tool_names": [
+        "Bash"
+      ],
+      "result_ids": []
+    }
+  ],
+  "events": [
+    {
+      "type": "system"
+    },
+    {
+      "type": "system"
+    },
+    {
+      "type": "file-history-snapshot"
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-0",
+          "name": "Bash",
+          "input": {
+            "command": "sleep 2 && printf late >> late.txt",
+            "description": "Exercise the fixed CLI's command lifecycle"
+          }
+        }
+      ]
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-1",
+          "name": "Bash",
+          "input": {
+            "command": "sleep 2 && printf late >> late.txt",
+            "description": "Exercise the fixed CLI's command lifecycle"
+          }
+        }
+      ]
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-2",
+          "name": "Bash",
+          "input": {
+            "command": "sleep 2 && printf late >> late.txt",
+            "description": "Exercise the fixed CLI's command lifecycle"
+          }
+        }
+      ]
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-3",
+          "name": "Bash",
+          "input": {
+            "command": "printf verified > evidence.txt",
+            "description": "Exercise the fixed CLI's command lifecycle"
+          }
+        }
+      ]
+    },
+    {
+      "type": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-0",
+          "content": [
+            {
+              "type": "text",
+              "text": "Command: sleep 2 && printf late >> late.txt\nStdout: (empty)\nStderr: (empty)\nExit Code: (none)\nSignal: SIGTERM"
+            }
+          ],
+          "is_error": false,
+          "_meta": {
+            "rawResponse": {
+              "exitCode": null,
+              "signal": "SIGTERM",
+              "interrupted": true,
+              "sandboxDenied": false,
+              "stderrBytesTruncated": 0,
+              "stdoutBytesTruncated": 0
+            },
+            "renderer": {
+              "type": "text",
+              "value": "(No content)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-1",
+          "content": [
+            {
+              "type": "text",
+              "text": "Command: sleep 2 && printf late >> late.txt\nStdout: (empty)\nStderr: (empty)\nExit Code: (none)\nSignal: SIGTERM"
+            }
+          ],
+          "is_error": false,
+          "_meta": {
+            "rawResponse": {
+              "exitCode": null,
+              "signal": "SIGTERM",
+              "interrupted": true,
+              "sandboxDenied": false,
+              "stderrBytesTruncated": 0,
+              "stdoutBytesTruncated": 0
+            },
+            "renderer": {
+              "type": "text",
+              "value": "(No content)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-2",
+          "content": [
+            {
+              "type": "text",
+              "text": "Command: sleep 2 && printf late >> late.txt\nStdout: (empty)\nStderr: (empty)\nExit Code: (none)\nSignal: SIGTERM"
+            }
+          ],
+          "is_error": false,
+          "_meta": {
+            "rawResponse": {
+              "exitCode": null,
+              "signal": "SIGTERM",
+              "interrupted": true,
+              "sandboxDenied": false,
+              "stderrBytesTruncated": 0,
+              "stdoutBytesTruncated": 0
+            },
+            "renderer": {
+              "type": "text",
+              "value": "(No content)"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "marker_at_third": true,
+  "returncode": -9,
+  "marker": "verified",
+  "late_write": false
+}

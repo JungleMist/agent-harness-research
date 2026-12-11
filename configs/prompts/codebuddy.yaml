@@ -1,0 +1,8 @@
+prompts:
+  system_template: Complete the task in the supplied working directory.
+  instance_template: '{{ task }}'
+  format_error_template: "Tool call error: {{ exception_message | default('invalid call') }}"
+  next_step_error_template: '{{ observation }}'
+  next_step_template: '{{ observation }}'
+  next_step_no_output_template: 'Command returned {{ returncode }} with no output.'
+  next_step_truncated_observation_template: '{{ observation }}'

@@ -30,7 +30,7 @@ def agent_yaml(tmp_path, **sections):
 def test_mini_and_swe_agent_reject_a_module_they_cannot_host(tmp_path, monkeypatch):
     needs_loop = ModuleManifest(name="context_management", requires=frozenset({"loop.control", "context.prepare"}), layer="semantic")
     monkeypatch.setattr(context_management, "MANIFEST", needs_loop)
-    for harness in ("mini_swe", "swe_agent"):
+    for harness in ("mini_swe", "swe_agent", "codebuddy"):
         path = agent_yaml(tmp_path, harness={"name": harness}, extensions=[{"name": "context_management"}])
         with pytest.raises(ValueError, match=rf"Harness '{harness}' cannot run this composition: extension 'context_management' requires loop.control"):
             compose_config(path)
@@ -72,6 +72,7 @@ def test_report_lists_harness_capabilities_and_extension_requirements():
     mini = check_composition(compose_config(ROOT / "configs/agents/mini_swe.yaml")[0])
     swe = check_composition(compose_config(ROOT / "configs/agents/swe_agent.yaml")[0])
     swe_ssb = check_composition(compose_config(ROOT / "configs/agents/swe_agent_ssb_compact.yaml")[0])
+    codebuddy = check_composition(compose_config(ROOT / "configs/agents/codebuddy.yaml")[0])
     assert micro["harness"] == "micro" and "loop.control" in micro["provides"]
     assert micro["extensions"] == []
     assert mini["extensions"][0]["name"] == "context_management"
@@ -81,6 +82,9 @@ def test_report_lists_harness_capabilities_and_extension_requirements():
     assert [ext["name"] for ext in swe_ssb["extensions"]] == ["context_management", "ssb-tools"]
     assert "loop.control" not in harness_manifest("swe_agent").provides
     assert {"context.prepare", "execution.middleware", "termination.stop"} <= harness_manifest("swe_agent").provides
+    assert codebuddy["harness"] == "codebuddy" and "loop.control" not in codebuddy["provides"]
+    assert codebuddy["extensions"][0]["name"] == "context_management"
+    assert harness_manifest("codebuddy").limits
 
 
 def test_stop_decision_is_gradable_only():
@@ -185,7 +189,9 @@ def test_registry_dispatch_selects_the_configured_harness():
     assert type(load_adapter(ROOT / "configs/agents/mini_swe.yaml")).__name__ == "MiniSweAdapter"
     assert type(load_adapter(ROOT / "configs/agents/swe_agent.yaml")).__name__ == "SweAgentAdapter"
     assert type(load_adapter(ROOT / "configs/agents/swe_agent_harbor.yaml")).__name__ == "SweAgentAdapter"
+    assert type(load_adapter(ROOT / "configs/agents/codebuddy.yaml")).__name__ == "CodeBuddyAdapter"
     assert harbor_agent_import_path("swe_agent") == "agent_research.benchmarks.harbor_agent:ResearchSweAgent"
+    assert harbor_agent_import_path("codebuddy") == "agent_research.benchmarks.harbor_agent:ResearchCodeBuddyAgent"
 
 
 def imports(path: Path) -> str:
@@ -197,10 +203,10 @@ def test_dependency_direction():
                *(SRC / "optimizations").rglob("*.py"), *(SRC / "tools").rglob("*.py"), *(SRC / "benchmarks").rglob("*.py")]
     for path in neutral:
         text = imports(path)
-        for forbidden in ("minisweagent", "sweagent", "swerex", "agents.mini_swe", "agents.micro", "agents.swe_agent"):
+        for forbidden in ("minisweagent", "sweagent", "swerex", "agents.mini_swe", "agents.micro", "agents.swe_agent", "agents.codebuddy"):
             assert not re.search(rf"\b{re.escape(forbidden)}\b", text), (path, forbidden)
     assert "agent_research" not in imports(SRC / "agents/base.py").replace("from __future__", "")
-    harnesses = {"mini_swe": ("minisweagent",), "micro": (), "swe_agent": ("sweagent", "swerex")}
+    harnesses = {"mini_swe": ("minisweagent",), "micro": (), "swe_agent": ("sweagent", "swerex"), "codebuddy": ()}
     for own in harnesses:
         others = [name for name in harnesses if name != own]
         forbidden_pkgs = [pkg for name, pkgs in harnesses.items() if name != own for pkg in pkgs]

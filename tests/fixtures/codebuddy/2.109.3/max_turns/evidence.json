@@ -1,0 +1,102 @@
+{
+  "scenario": "max_turns",
+  "requests": [
+    {
+      "path": "/v1/chat/completions",
+      "model": "probe",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "tool_names": [
+        "Bash"
+      ],
+      "result_ids": []
+    }
+  ],
+  "events": [
+    {
+      "type": "system"
+    },
+    {
+      "type": "system"
+    },
+    {
+      "type": "file-history-snapshot"
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-0",
+          "name": "Bash",
+          "input": {
+            "command": "printf verified > evidence.txt",
+            "description": "Exercise the fixed CLI's command lifecycle"
+          }
+        }
+      ]
+    },
+    {
+      "type": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-0",
+          "content": [
+            {
+              "type": "text",
+              "text": "Command: printf verified > evidence.txt\nStdout: (empty)\nStderr: (empty)\nExit Code: 0\nSignal: (none)"
+            }
+          ],
+          "is_error": false,
+          "_meta": {
+            "rawResponse": {
+              "exitCode": 0,
+              "signal": null,
+              "interrupted": false,
+              "sandboxDenied": false,
+              "stderrBytesTruncated": 0,
+              "stdoutBytesTruncated": 0
+            },
+            "renderer": {
+              "type": "text",
+              "value": "(No content)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Max turns (1) exceeded"
+        }
+      ]
+    },
+    {
+      "type": "result",
+      "subtype": "error_during_execution",
+      "is_error": true,
+      "num_turns": 4,
+      "usage": {
+        "input_tokens": 10,
+        "output_tokens": 2,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation": null,
+        "server_tool_use": null,
+        "service_tier": null
+      },
+      "errors": [
+        "Max turns (1) exceeded"
+      ]
+    }
+  ],
+  "returncode": 0,
+  "marker": "verified",
+  "late_write": false
+}

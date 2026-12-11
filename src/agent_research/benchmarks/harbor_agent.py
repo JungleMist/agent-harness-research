@@ -85,6 +85,8 @@ class ResearchHarborAgent(BaseAgent):
             self.adapter.config["agent"]["system_template"] += hint
             if "prompts" in self.adapter.config and "system_template" in self.adapter.config["prompts"]:
                 self.adapter.config["prompts"]["system_template"] += hint
+        if hasattr(self.adapter, "setup_harbor"):
+            await self.adapter.setup_harbor(environment)
 
     async def run(self, instruction, environment, context: AgentContext):
         manifest = self.adapter.manifest
@@ -160,3 +162,11 @@ class ResearchSweAgent(ResearchHarborAgent):
     @staticmethod
     def name():
         return "research-swe-agent"
+
+
+class ResearchCodeBuddyAgent(ResearchHarborAgent):
+    HARNESS = "codebuddy"
+
+    @staticmethod
+    def name():
+        return "research-codebuddy"

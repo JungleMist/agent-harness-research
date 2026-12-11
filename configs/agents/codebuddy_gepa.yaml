@@ -1,0 +1,17 @@
+prompt_config: ../prompts/codebuddy.yaml
+harness:
+  name: codebuddy
+agent:
+  step_limit: 100
+  cost_limit: 0
+  wall_time_limit_seconds: 3600
+  command_timeout_seconds: 120
+extensions:
+- name: gepa_context
+  trigger: after_first_view_xlsx
+- name: context_management
+  last_n_observations: 3
+  context_compaction:
+    enabled: true
+    trigger_ratio: 0.8
+- name: ssb-tools
