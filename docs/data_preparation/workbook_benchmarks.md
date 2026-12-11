@@ -43,7 +43,7 @@ v1 试跑前，在目标 Docker 配置上运行 Oracle，验证容器可使用 L
 
 ## 资格与评分
 
-**InstructExcel** 从参考 Office Script 中识别有限 A1 范围上的单次目标属性写入，检查自然语言中的区域、操作、取值和工作表是否一致。限定加粗、斜体、自动换行、水平对齐和纯色填充。无法确定目标、无法无损处理的工作簿，以及输入已满足目标的记录在清单中标明。参考脚本只在准备阶段读取。Oracle 交付从原文件计算的期望工作簿；verifier 独立读取提交，按工作表及单元格属性比较，允许工作簿内部样式编号不同。这是工作簿编辑派生集，与上游 Office Scripts 代码生成成绩分别报告。上游 MIT 声明随清单保留；第三方工作簿按来源确定使用和再分发条件。[上游说明](https://github.com/microsoft/InstructExcel)
+**InstructExcel** 从参考 Office Script 中识别有限 A1 范围上的单次目标属性写入，检查自然语言中的区域、操作、取值和工作表是否一致。初版支持加粗、斜体、自动换行、水平对齐和纯色填充。2026-12-11 扩充版的操作和收录范围见下文。无法确定目标、无法无损处理的工作簿，以及输入已满足目标的记录在清单中标明。参考脚本只在准备阶段读取。Oracle 交付从原文件计算的期望工作簿；verifier 独立读取提交，按工作表及单元格属性比较，允许工作簿内部样式编号不同。这是工作簿编辑派生集，与上游 Office Scripts 代码生成成绩分别报告。上游 MIT 声明随清单保留；第三方工作簿按来源确定使用和再分发条件。[上游说明](https://github.com/microsoft/InstructExcel)
 
 **SpreadsheetBench v1** 按源题号、用例序号及输入/答案角色配对。三槽官方评价的缺例、歧义范围和无法解析的目标工作表整题隔离。可唯一解析的大小写、引号和文件名空格修正逐题记录。显式 sheet 前缀优先，无前缀时检查 `answer_sheet`，缺省用 golden 第一张表。每例以独立低权限 UID 启动同一份提交，只可读运行依赖及当例文件，只可写当例输出目录，每例限时 60 秒。评分进程另行打开输出和答案。Oracle 的私有脚本以输入内容识别并返回 golden，用于检验交付和评分。另有真实编辑脚本测试覆盖跨用例计算与部分得分。[v1 数据与 CC BY-SA 4.0 声明](https://github.com/RUCKBReasoning/SpreadsheetBench) · [原评分器](https://github.com/RUCKBReasoning/SpreadsheetBench/blob/49b73a9/evaluation/evaluation.py)
 
@@ -87,3 +87,31 @@ docker run --rm --network none \
   spreadsheetbench-v2-harbor:env-63dc7cb9cbb5b1eb \
   python /audit.py --tasks-dir /tasks --upstream /original.py --output /evidence/copy.json
 ```
+
+## InstructExcel 扩充与独立公式集（2026-12-11）
+
+保留历史 28 题目录以便复现旧实验。两个新目录分别运行、分别汇总。联网获取和离线转换可按如下命令复现。源记录版本为 `0cea28a`，第三方 URL 的可访问性会随时间变化，复用缓存及清单中的哈希可核对本次输入。
+
+```bash
+.venv/bin/python scripts/fetch_instructexcel.py --include-formulas \
+  --dataset-root ../excel_benchmark/InstructExcel --workbook-cache .cache/instructexcel-expansion
+
+.venv/bin/python scripts/prepare_instructexcel.py \
+  --dataset-root ../excel_benchmark/InstructExcel --workbook-cache .cache/instructexcel-expansion \
+  --output-dir datasets/instructexcel-workbook-atomic-expanded
+
+.venv/bin/python scripts/prepare_instructexcel_formulas.py \
+  --dataset-root ../excel_benchmark/InstructExcel --workbook-cache .cache/instructexcel-expansion \
+  --output-dir datasets/instructexcel-derived-formulas
+```
+
+| 数据集 | 生成任务 / 不同工作簿 | 类别与数量 | 开发 / pilot / 测试 |
+|---|---:|---|---|
+| 原子操作扩充版 | 56 / 32 | 换行 16、加粗 15、下划线 9、填充 8、斜体 3、字号 3、百分比 2 | 38 / 8 / 10 |
+| instructExcel 派生的公式题 | 13 / 5 | SUM 3、MIN 3、MAX 3、AVERAGE 2、MEDIAN 2 | 13 / 0 / 0 |
+
+原子集包含全部旧 ID。仅在输入只有一张工作表且指令未给出冲突表名时，允许省略表名。字号、下划线逐格检查。原指令未要求小数位数的百分比题接受普通百分比格式的不同精度。直接写值要求位置和值都出现在原指令，这次收录 0 题。两个转换器共筛出 255 个候选 URL，缓存可用 105 个。每套清单独立追踪全部 10,520 条源记录。
+
+公式集接受一次写入、目标单元格和源范围明确的同表数值聚合。提交中必须保留公式。验证器先检查原工作簿的其他值、格式与结构，再在共享镜像中用 LibreOffice 对原输入和两组变化后的数值分别重算参考和提交。三组均正确才得 1，数值按相对容差 1e-10、绝对容差 1e-9 比较。重算参考失败保留为评分故障。有限输入变化可以排除硬编码，无法证明公式在任何输入下都等价。
+
+全量容器检查覆盖 56 题的正确修改及原样复制、13 题的参考公式及返回原答案的常量公式。Harbor 实跑百分比题 Oracle、公式题 Oracle 和空提交的 reward 分别为 1、1、0。两个数据集均通过批量入口 dry-run。公式集的五个工作簿按现行规则都映射到开发组，正式评测须另行预注册有独立工作簿的划分，或补充独立来源。

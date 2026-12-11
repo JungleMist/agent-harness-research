@@ -1089,3 +1089,7 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 - **纯标准库核心包 `src/skillopt/`**（零新增第三方依赖，`uv.lock` 保持不变）：实现受保护围栏（`SLOW_UPDATE` / `APPENDIX`）隔离的原子补丁（`insert_after`/`replace`/`delete`/`append`）、`constant`/`linear`/`cosine` 文本学习率衰减、错误/成功双分析师小批次反思（支持 `binary_pass` 与 `partial_progress` 分层）、错误优先分层补丁聚合、Rejected-Edit Buffer 负反馈记忆、Epoch 边界 Slow Update 与跨轮 Meta-Skill、以及严格验证门控和 `dose_0/half/full` + `best_skill.md` 持久化恢复。
 - **Harbor 桥接与三套 Harness 接入**：`src/agent_research/optimizations/skillopt_context/` 通过 `<agent_skill>` 常驻前缀（默认 `system`，可选 `instance`）零开销注入并记录完整出站曝光日志与压缩留存 Canary；同步接入 `mini_swe`、`micro`、`swe_agent` 及 Harbor ATIF 同步。
 - **同构对照配置与运行入口**：`configs/prompts/skillopt_swe{,_standard,_strong}.yaml` 与 GEPA 三档种子共用完全相同的最小模板骨架与 8,400 字符上限；`configs/experiments/skillopt_v1*.yaml` 与 `scripts/run_skillopt_experiment.py` 复用 `split_manifest.json` 簇切分、128 次评估预算与 §8.2 字典序配对指标；`run_harbor_task.py` 与 `run_benchmark.py` 新增 `--skillopt-skill` 支持直接加载 `best_skill.md` 做跨模型/跨 Harness 迁移评测。
+
+### 2026-12-11 · InstructExcel 工作簿任务扩充
+
+原子操作扩充版含 56 题、32 个工作簿，目录为 `datasets/instructexcel-workbook-atomic-expanded`。历史 28 题仍可通过原目录复现。**instructExcel 派生的公式题**单独放在 `datasets/instructexcel-derived-formulas`，共 13 题、5 个工作簿。公式评分检查原输入及两组变化输入上的重算结果。生成命令、类别数量、评分规则与现有划分见[数据准备说明](docs/data_preparation/workbook_benchmarks.md)。
