@@ -8,7 +8,7 @@ import time
 import litellm
 
 from minisweagent.agents.default import DefaultAgent
-from minisweagent.exceptions import FormatError, LimitsExceeded, TimeExceeded
+from minisweagent.exceptions import FormatError, LimitsExceeded, Submitted, TimeExceeded
 from minisweagent.models import GLOBAL_MODEL_STATS
 from minisweagent.models.litellm_model import BASH_TOOL
 
@@ -208,13 +208,137 @@ class ContextAgent(DefaultAgent):
         return message
 
 
+class RepairAgentMixin:
+    """Keep one repair response in the same upstream trajectory and tool protocol."""
+
+    def _repair_controller(self):
+        from agent_research.agents.mini_swe.environment import WorkbookRepairEnvironment
+
+        environment = self.env
+        while environment is not None:
+            if isinstance(environment, WorkbookRepairEnvironment):
+                return environment
+            environment = getattr(environment, "environment", None)
+        return None
+
+    @staticmethod
+    def _repair_exit(controller):
+        selected = controller.state.get("selected_version") or "V1"
+        return {
+            "role": "exit",
+            "content": f"Post-submission workflow completed; selected {selected}.",
+            "extra": {
+                "exit_status": "Submitted", "submission": "",
+                "selected_version": selected,
+                "repair_fallback_reason": controller.state.get("fallback_reason"),
+            },
+        }
+
+    def _check_repair_budget(self):
+        if hasattr(self, "check_budget"):
+            try:
+                self.check_budget()
+            except CostLimitExceededError as error:
+                is_time = error.reason == "time"
+                exception = TimeExceeded if is_time else LimitsExceeded
+                raise exception({"role": "exit", "content": str(error), "extra": {
+                    "exit_status": "TimeExceeded" if is_time else "LimitsExceeded", "submission": "",
+                }}) from error
+            return
+        if 0 < self.config.step_limit <= self.n_calls or 0 < self.config.cost_limit <= self.cost:
+            raise LimitsExceeded({"role": "exit", "content": "LimitsExceeded", "extra": {
+                "exit_status": "LimitsExceeded", "submission": ""}})
+        if 0 < self.config.wall_time_limit_seconds <= int(time.time() - self._start_time):
+            raise TimeExceeded({"role": "exit", "content": "TimeExceeded", "extra": {
+                "exit_status": "TimeExceeded", "submission": ""}})
+
+    def query(self):
+        controller = self._repair_controller()
+        if controller is None:
+            return super().query()
+        if controller.terminal_decision is not None:
+            raise Submitted(self._repair_exit(controller))
+        if not controller.repair_pending:
+            # Reserve one slot under the same total cap used by the baseline arm.
+            if 0 < self.config.step_limit and self.n_calls >= self.config.step_limit - 1:
+                raise LimitsExceeded({"role": "exit", "content": "LimitsExceeded", "extra": {
+                    "exit_status": "LimitsExceeded", "submission": "",
+                    "repair_slot_reserved": True}})
+            return super().query()
+        if controller.repair_started:
+            controller.finalize_repair(interrupted_reason="second_repair_query_forbidden")
+            raise Submitted(self._repair_exit(controller))
+
+        self._check_repair_budget()
+        attempts_before = len(getattr(getattr(self.model, "_policy", None), "events", []))
+        controller.begin_repair_query(self.n_calls, attempts_before)
+        # The raw trajectory remains untouched. A compact, deterministic repair view
+        # avoids an additional compaction-summary request on the sole repair turn.
+        messages = [*self.messages[:2], *self.messages[-2:]]
+        controller.state["repair_context_policy"] = "system_instance_and_failed_submit_without_summary"
+        self.n_calls += 1
+        try:
+            message = self.model.query(messages)
+        except Exception:
+            controller._persist()
+            raise
+        controller.complete_repair_query(len(getattr(getattr(self.model, "_policy", None), "events", [])))
+        self.cost += message.get("extra", {}).get("cost", 0.0)
+        self.add_messages(message)
+        return message
+
+    def execute_actions(self, message):
+        controller = self._repair_controller()
+        if controller is None:
+            return super().execute_actions(message)
+        controller.note_baseline_call(self.n_calls)
+        if controller.repair_started and controller.terminal_decision is None:
+            actions = message.get("extra", {}).get("actions", [])
+            if len(actions) != 1 or actions[0].get("tool") != "bash":
+                controller.finalize_repair(interrupted_reason="repair_action_not_exactly_one_bash")
+                outputs = [{"output": "Repair requires exactly one bash action; retained V1.",
+                            "returncode": 1, "exception_info": ""} for _ in actions]
+                self.add_messages(*self.model.format_observation_messages(message, outputs, self.get_template_vars()))
+                raise Submitted(self._repair_exit(controller))
+        result = super().execute_actions(message)
+        if controller.repair_started and controller.terminal_decision is not None:
+            raise Submitted(self._repair_exit(controller))
+        return result
+
+    def step(self):
+        controller = self._repair_controller()
+        try:
+            return super().step()
+        except FormatError as error:
+            if controller is None or not controller.repair_started or controller.terminal_decision is not None:
+                raise
+            self.cost += error.messages[0].get("extra", {}).get("cost", 0.0)
+            controller.finalize_repair(interrupted_reason="repair_format_error")
+            raise Submitted(*error.messages, self._repair_exit(controller)) from None
+
+
+class RepairDefaultAgent(RepairAgentMixin, DefaultAgent):
+    pass
+
+
+class RepairContextAgent(RepairAgentMixin, ContextAgent):
+    pass
+
+
 class ScriptedComposedModel(ComposedModel):
     """Deterministic engineering smoke with the selected tools and context."""
 
-    def __init__(self, *, task_context, commands=None, **kwargs):
+    def __init__(self, *, task_context, commands=None, repair_smoke=False, **kwargs):
         super().__init__(**kwargs)
         self.calls = (spreadsheet_smoke_calls(task_context, "spreadsheet" if self.ssb_tools else "bash_only")
                       if task_context else iter(("bash", {"command": command}) for command in (commands or SMOKE_COMMANDS)))
+        if repair_smoke:
+            output = task_context["output_path"]
+            repair = (
+                "python3 -c \"import shutil; "
+                "shutil.copy2('/mnt/spreadsheet_output/r_arm/v1.xlsx', " + repr(output) + ")\""
+            )
+            self.calls = iter([*self.calls, ("bash", {"command": repair})])
         self.prefix = "ssb-smoke-" if task_context else "smoke-"
         self.thought = "Engineering smoke tool check." if task_context else "Deterministic engineering smoke test."
         self.sequence = 0

@@ -1,0 +1,7 @@
+# Preserve the selected output and the complete R V1/V2 audit directory.
+environment:
+  type: docker
+  delete: true
+artifacts:
+  - source: /mnt/spreadsheet_output
+    destination: submission_full

@@ -108,6 +108,9 @@ class MiniSweAdapter:
 
         context_options = extension_options(self.config, "context_management")
         ssb_tools = extension_options(self.config, "ssb-tools") is not None
+        workbook_repair = extension_options(self.config, "post_submission_repair") is not None
+        if workbook_repair and not ssb_tools:
+            raise ValueError("post_submission_repair requires ssb-tools and its submit/bash protocol")
         prompts = self.config.get("prompts", self.config["agent"])
         gepa = None
         gepa_options = extension_options(self.config, "gepa_context")
@@ -155,6 +158,8 @@ class MiniSweAdapter:
             model_class = (ScriptedComposedModel if smoke else ComposedModel) if composed else CredentialSafeLitellmModel
             if smoke:
                 extra_model["task_context"] = task_vars
+                if workbook_repair:
+                    extra_model["repair_smoke"] = True
                 if commands:
                     extra_model["commands"] = commands
             model = model_class(model_name=resolved["name"],
@@ -166,7 +171,16 @@ class MiniSweAdapter:
         if gepa or skillopt:
             agent_options.update({k: prompts[k] for k in ("system_template", "instance_template")})
         reminders = agent_options.pop("coach_output_retries", None)
-        if reminders is not None:
+        if workbook_repair:
+            if reminders is not None:
+                raise ValueError("post_submission_repair is mutually exclusive with coach submission reminders")
+            if executor is None or environment is not None:
+                raise ValueError("post_submission_repair requires its Harbor executor")
+            from agent_research.agents.mini_swe.environment import WorkbookRepairEnvironment
+            env = WorkbookRepairEnvironment(executor, task)
+            from agent_research.agents.mini_swe.extensions import RepairContextAgent, RepairDefaultAgent
+            agent_class = RepairContextAgent if context_options is not None else RepairDefaultAgent
+        elif reminders is not None:
             from agent_research.agents.mini_swe.environment import CoachSubmissionEnvironment
             if executor is None:
                 raise ValueError("Coach submission validation requires its Harbor executor")
