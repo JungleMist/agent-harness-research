@@ -166,6 +166,9 @@ def score_record(score):
         exit_status=score.exit_status,
         exposure_measured=score.exposure_measured,
         truncated=score.truncated,
+        target_style_preservation=score.target_style_preservation,
+        outcome_category=score.outcome_category,
+        post_submission_repair=score.post_submission_repair,
     )
 
 

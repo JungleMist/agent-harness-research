@@ -31,6 +31,49 @@ def effect(values, clusters, n, seed):
     )
 
 
+def leave_one_cluster_out(values, clusters):
+    """Evaluate directional sensitivity when omitting each workbook cluster in turn."""
+    cluster_ids = sorted({clusters[t] for t in values})
+    if len(cluster_ids) < 2:
+        return None
+    per_cluster = {}
+    for cid in cluster_ids:
+        subset = [v for t, v in values.items() if clusters[t] != cid]
+        per_cluster[cid] = mean(subset)
+    vals = list(per_cluster.values())
+    return {
+        "clusters": len(cluster_ids),
+        "min_delta_pp": min(vals),
+        "max_delta_pp": max(vals),
+        "all_positive": all(v > 0 for v in vals),
+        "omitted_cluster_delta_pp": per_cluster,
+    }
+
+
+def missing_bounds_pp(control, treatment, tasks):
+    """Worst-case binary Manski bounds over all dispatched tasks."""
+    if not tasks:
+        return None
+    lo, hi = [], []
+    for t in tasks:
+        c_ok = control[t].search_key is not None and control[t].reward is not None
+        t_ok = treatment[t].search_key is not None and treatment[t].reward is not None
+        if c_ok and t_ok:
+            diff = 100 * (treatment[t].reward - control[t].reward)
+            lo.append(diff)
+            hi.append(diff)
+        elif t_ok and not c_ok:
+            lo.append(100 * (treatment[t].reward - 1.0))
+            hi.append(100 * (treatment[t].reward - 0.0))
+        elif c_ok and not t_ok:
+            lo.append(100 * (0.0 - control[t].reward))
+            hi.append(100 * (1.0 - control[t].reward))
+        else:
+            lo.append(-100.0)
+            hi.append(100.0)
+    return {"min_delta_pp": mean(lo), "max_delta_pp": mean(hi), "dispatched": len(tasks)}
+
+
 def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
     if set(control) != set(clusters) or set(treatment) != set(clusters):
         raise ValueError("Expected a record for every dispatched task in both arms")
@@ -39,7 +82,11 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
     )
 
     def differences(key):
-        return {t: 100 * (getattr(treatment[t], key) - getattr(control[t], key)) for t in tasks}
+        return {
+            t: 100 * (getattr(treatment[t], key) - getattr(control[t], key))
+            for t in tasks
+            if getattr(treatment[t], key) is not None and getattr(control[t], key) is not None
+        }
 
     primary = differences("reward")
     continuous = differences("continuous_tiebreaker")
@@ -48,6 +95,7 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
     for key in (
         "modification_accuracy",
         "regression_accuracy",
+        "target_style_preservation",
         "steps",
         "input_tokens",
         "output_tokens",
@@ -70,11 +118,24 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
         ]
         secondary[key] = {"delta": mean(ds) if ds else None, "pairs": len(ds)}
 
+    outcomes = ("strict_pass", "wrong_result", "missing_output", "invalid_output", "infrastructure_missing")
+
     def arm(scores):
+        tsp_vals = [
+            scores[t].target_style_preservation
+            for t in tasks
+            if scores[t].target_style_preservation is not None
+        ]
         return dict(
             delivery_counts={
                 outcome: sum(scores[t].delivery == outcome for t in tasks)
                 for outcome in ("delivered", "missing", "invalid", "unknown")
+            },
+            outcome_counts_paired={
+                cat: sum(scores[t].outcome_category == cat for t in tasks) for cat in outcomes
+            },
+            outcome_counts_dispatched={
+                cat: sum(s.outcome_category == cat for s in scores.values()) for cat in outcomes
             },
             submitted=sum(scores[t].exit_status == "Submitted" for t in tasks),
             scoring_coverage=sum(s.search_key is not None for s in scores.values()) / len(scores)
@@ -82,6 +143,7 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
             else None,
             pass_rate=mean(scores[t].reward for t in tasks) if tasks else None,
             mean_accuracy=mean(scores[t].continuous_tiebreaker for t in tasks) if tasks else None,
+            target_style_preservation_mean=mean(tsp_vals) if tsp_vals else None,
             excluded_tasks=[t for t in sorted(scores) if scores[t].search_key is None],
         )
 
@@ -93,6 +155,8 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
         task_delta_pp=primary,
         **effect(primary, clusters, n_bootstrap, seed),
         accuracy_mean=effect(continuous, clusters, n_bootstrap, seed),
+        leave_one_cluster_out=leave_one_cluster_out(primary, clusters),
+        missing_bounds_pp=missing_bounds_pp(control, treatment, sorted(clusters)),
         wins=sum(b > a for b, a in comparisons),
         losses=sum(b < a for b, a in comparisons),
         ties=sum(b == a for b, a in comparisons),

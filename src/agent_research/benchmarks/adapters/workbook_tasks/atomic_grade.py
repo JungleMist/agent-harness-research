@@ -9,42 +9,52 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils.cell import range_boundaries
 
 
+def normalize_edits(spec):
+    """Return a normalized list of edit dicts from a single-edit or multi-edit spec."""
+    if "edits" in spec:
+        return list(spec["edits"])
+    return [spec]
+
+
 def apply(book, spec):
-    sheet = book[spec["sheet"]]
-    left, top, right, bottom = range_boundaries(spec["range"])
     changes = 0
-    for row in sheet.iter_rows(min_row=top, max_row=bottom, min_col=left, max_col=right):
-        for cell in row:
-            op, value = spec["operation"], spec["value"]
-            if op == "fill":
-                color = cell.fill.fgColor
-                if cell.fill.patternType == "solid" and color.type == "rgb" and color.rgb[-6:].upper() == value[-6:]:
-                    continue
-                cell.fill = PatternFill(patternType="solid", fgColor=value)
-            elif op in ("bold", "italic"):
-                if bool(getattr(cell.font, op)) == value:
-                    continue
-                font = copy(cell.font)
-                setattr(font, op, value)
-                cell.font = font
-            else:
-                current = getattr(cell.alignment, op)
-                if (bool(current) if op == "wrapText" else current) == value:
-                    continue
-                alignment = copy(cell.alignment)
-                setattr(alignment, op, value)
-                cell.alignment = alignment
-            changes += 1
+    for edit in normalize_edits(spec):
+        sheet = book[edit["sheet"]]
+        left, top, right, bottom = range_boundaries(edit["range"])
+        op, value = edit["operation"], edit["value"]
+        for row in sheet.iter_rows(min_row=top, max_row=bottom, min_col=left, max_col=right):
+            for cell in row:
+                if op == "fill":
+                    color = cell.fill.fgColor
+                    if cell.fill.patternType == "solid" and color.type == "rgb" and color.rgb[-6:].upper() == value[-6:]:
+                        continue
+                    cell.fill = PatternFill(patternType="solid", fgColor=value)
+                elif op in ("bold", "italic"):
+                    if bool(getattr(cell.font, op)) == value:
+                        continue
+                    font = copy(cell.font)
+                    setattr(font, op, value)
+                    cell.font = font
+                else:
+                    current = getattr(cell.alignment, op)
+                    if (bool(current) if op == "wrapText" else current) == value:
+                        continue
+                    alignment = copy(cell.alignment)
+                    setattr(alignment, op, value)
+                    cell.alignment = alignment
+                changes += 1
     return changes
 
 
-def styles(cell):
-    fill = cell.fill
+def _fill_key(fill):
     if getattr(fill, "patternType", None) == "solid" and fill.fgColor.type == "rgb":
         # Excel cell fills ignore alpha and the background color of solid fills.
-        fill_key = ("solid", fill.fgColor.rgb[-6:].upper())
-    else:
-        fill_key = tostring(fill.to_tree())
+        return ("solid", fill.fgColor.rgb[-6:].upper())
+    return tostring(fill.to_tree())
+
+
+def styles(cell):
+    fill_key = _fill_key(cell.fill)
     alignment = copy(cell.alignment)
     if alignment.wrapText is False:
         alignment.wrapText = None
@@ -100,28 +110,112 @@ def cell_state(cell):
     return (cell.value, cell.data_type, styles(cell))
 
 
-def measure(expected, actual, spec):
-    """Partial-credit modification and non-target preservation for GEPA ranking."""
-    left, top, right, bottom = range_boundaries(spec["range"])
-    target = {(row, column) for row in range(top, bottom + 1)
-              for column in range(left, right + 1)}
-    sheet = spec["sheet"]
-    view = actual[sheet] if sheet in actual.sheetnames else None
-    hits = sum(1 for row, column in target if view is not None and target_matches(
-        view.cell(row, column), spec["operation"], spec["value"]))
-    modification = hits / len(target)
+def inspect_target_preservation(ref_cell, actual_cell, ops_on_cell):
+    """Check whether non-target attributes and value on a target cell match ref_cell."""
+    ops = set(ops_on_cell)
+    lost = []
+    if (ref_cell.value, ref_cell.data_type) != (actual_cell.value, actual_cell.data_type):
+        lost.append("value")
+
+    ref_font = copy(ref_cell.font)
+    act_font = copy(actual_cell.font)
+    for op in ("bold", "italic"):
+        if op in ops:
+            setattr(act_font, op, getattr(ref_font, op))
+    if tostring(ref_font.to_tree()) != tostring(act_font.to_tree()):
+        lost.append("font_other_attributes")
+
+    if "fill" not in ops and _fill_key(ref_cell.fill) != _fill_key(actual_cell.fill):
+        lost.append("fill")
+
+    ref_align = copy(ref_cell.alignment)
+    act_align = copy(actual_cell.alignment)
+    if ref_align.wrapText is False:
+        ref_align.wrapText = None
+    if act_align.wrapText is False:
+        act_align.wrapText = None
+    for op in ("wrapText", "horizontal"):
+        if op in ops:
+            setattr(act_align, op, getattr(ref_align, op))
+    if tostring(ref_align.to_tree()) != tostring(act_align.to_tree()):
+        lost.append("alignment_other_attributes")
+
+    if tostring(ref_cell.border.to_tree()) != tostring(actual_cell.border.to_tree()):
+        lost.append("border")
+    if tostring(ref_cell.protection.to_tree()) != tostring(actual_cell.protection.to_tree()):
+        lost.append("protection")
+    if (ref_cell.number_format, ref_cell.quotePrefix, ref_cell.pivotButton) != (
+        actual_cell.number_format, actual_cell.quotePrefix, actual_cell.pivotButton
+    ):
+        lost.append("number_format")
+
+    return (len(lost) == 0), tuple(lost)
+
+
+def measure_detailed(ref_book, actual, spec):
+    """Compute modification, non-target regression, and target-cell non-target preservation."""
+    edits = normalize_edits(spec)
+    target_by_sheet = {}
+    ops_by_cell = {}
+    hits = 0
+    total_checks = 0
+    for edit in edits:
+        left, top, right, bottom = range_boundaries(edit["range"])
+        sheet = edit["sheet"]
+        view = actual[sheet] if sheet in actual.sheetnames else None
+        target_set = target_by_sheet.setdefault(sheet, set())
+        for row in range(top, bottom + 1):
+            for column in range(left, right + 1):
+                total_checks += 1
+                target_set.add((row, column))
+                ops_by_cell.setdefault((sheet, row, column), set()).add(edit["operation"])
+                if view is not None and target_matches(
+                    view.cell(row, column), edit["operation"], edit["value"]
+                ):
+                    hits += 1
+    modification = hits / total_checks if total_checks else 1.0
+
     preserved = total = 0
-    for name in expected.sheetnames:
+    for name in ref_book.sheetnames:
         other = actual[name] if name in actual.sheetnames else None
-        source = expected[name]
+        source = ref_book[name]
+        sheet_targets = target_by_sheet.get(name, set())
         keys = set(source._cells) | (set(other._cells) if other is not None else set())
         for key in keys:
-            if name == sheet and key in target:
+            if key in sheet_targets:
                 continue
             total += 1
             if other is not None and cell_state(source.cell(*key)) == cell_state(other.cell(*key)):
                 preserved += 1
-    return modification, preserved / total if total else 1.0
+    regression = preserved / total if total else 1.0
+
+    target_preserved = 0
+    lost_categories = set()
+    for (sheet, row, column), ops in ops_by_cell.items():
+        if sheet not in actual.sheetnames or sheet not in ref_book.sheetnames:
+            lost_categories.add("missing_sheet")
+            continue
+        ok, lost = inspect_target_preservation(
+            ref_book[sheet].cell(row, column), actual[sheet].cell(row, column), ops
+        )
+        if ok:
+            target_preserved += 1
+        else:
+            lost_categories.update(lost)
+    target_preservation = target_preserved / len(ops_by_cell) if ops_by_cell else 1.0
+
+    return {
+        "modification_accuracy": modification,
+        "regression_accuracy": regression,
+        "target_style_preservation": target_preservation,
+        "lost_target_attributes": sorted(lost_categories),
+    }
+
+
+def measure(expected, actual, spec):
+    """Partial-credit modification and non-target preservation for GEPA ranking."""
+    details = measure_detailed(expected, actual, spec)
+    return details["modification_accuracy"], details["regression_accuracy"]
 
 
 def main():
@@ -133,24 +227,48 @@ def main():
     spec = json.loads(Path("/tests/target.json").read_text())
     output = Path("/mnt/spreadsheet_output/output.xlsx")
     missing, invalid = not output.is_file(), False
-    reward, modification, regression = 0, 0.0, 0.0
+    reward = 0
+    modification = 0.0
+    regression = 0.0
+    target_preservation = 0.0
+    lost_attrs = []
+    outcome_category = "missing_output" if missing else "wrong_result"
     if not missing:
         try:
             actual = load_workbook(output)
         except Exception:
             # Only candidate decoding is counted as a malformed submission.
             invalid = True
+            outcome_category = "invalid_output"
         else:
             reward = int(equivalent(expected, actual))
-            modification, regression = measure(expected, actual, spec)
+            details = measure_detailed(expected, actual, spec)
+            modification = details["modification_accuracy"]
+            regression = details["regression_accuracy"]
+            target_preservation = details["target_style_preservation"]
+            lost_attrs = details["lost_target_attributes"]
             if reward:
-                modification = regression = 1.0
-    result = {"modification_accuracy": modification, "regression_accuracy": regression,
-              "accuracy": float(reward), "missing_output": missing, "invalid_output": invalid,
-              "comparison": "attributes"}
+                modification = regression = target_preservation = 1.0
+                lost_attrs = []
+                outcome_category = "strict_pass"
+    result = {
+        "modification_accuracy": modification,
+        "regression_accuracy": regression,
+        "target_style_preservation": target_preservation,
+        "lost_target_attributes": lost_attrs,
+        "outcome_category": outcome_category,
+        "accuracy": float(reward),
+        "missing_output": missing,
+        "invalid_output": invalid,
+        "comparison": "attributes",
+    }
     (log / "result.json").write_text(json.dumps(result, indent=2) + "\n")
-    (log / "reward.json").write_text(json.dumps(
-        {"reward": reward, "modification_accuracy": modification, "regression_accuracy": regression}))
+    (log / "reward.json").write_text(json.dumps({
+        "reward": reward,
+        "modification_accuracy": modification,
+        "regression_accuracy": regression,
+        "target_style_preservation": target_preservation,
+    }))
 
 
 if __name__ == "__main__":
