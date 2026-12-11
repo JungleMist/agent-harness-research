@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import time
 from typing import Any
 
@@ -111,8 +112,12 @@ class ResearchSweModel(AbstractModel):
                 if call_id is not None:
                     msg["tool_call_id"] = call_id
             elif role == "assistant":
-                if item.get("tool_calls") is not None:
-                    msg["tool_calls"] = deepcopy(item["tool_calls"])
+                raw_calls = item.get("tool_calls")
+                if raw_calls is not None:
+                    if _has_invalid_tool_call_json(raw_calls):
+                        msg["content"] = _append_omitted_tool_call_note(msg.get("content"))
+                    else:
+                        msg["tool_calls"] = deepcopy(raw_calls)
                 for field in _REASONING_FIELDS:
                     if item.get(field) is not None:
                         msg[field] = deepcopy(item[field])
@@ -259,3 +264,36 @@ class SmokeSweModel(ResearchSweModel):
             call_id=f"{self._prefix}{self._sequence}",
             content=self._thought,
         )
+
+
+def _has_invalid_tool_call_json(tool_calls: Any) -> bool:
+    if not isinstance(tool_calls, list):
+        return True
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            return True
+        fn = call.get("function")
+        if not isinstance(fn, dict):
+            return True
+        args = fn.get("arguments")
+        if isinstance(args, str):
+            try:
+                parsed = json.loads(args)
+            except (ValueError, TypeError):
+                return True
+            if not isinstance(parsed, dict):
+                return True
+        elif not isinstance(args, dict):
+            return True
+    return False
+
+
+def _append_omitted_tool_call_note(content: Any) -> Any:
+    note = "[Invalid JSON tool call omitted]"
+    if content is None or content == "":
+        return note
+    if isinstance(content, str):
+        return f"{content}\n{note}"
+    if isinstance(content, list):
+        return [*content, {"type": "text", "text": note}]
+    return note
