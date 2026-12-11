@@ -245,3 +245,37 @@ def test_v1_requires_landlock_when_kernel_or_container_denies_it(monkeypatch):
     with pytest.raises(OSError, match="Landlock ABI probe failed") as error:
         case_sandbox.require_landlock()
     assert error.value.errno == errno.EPERM
+
+
+@pytest.mark.parametrize(("method", "instruction", "operation"), [
+    ("getFormat().getFont().setSize(14)", "Set font size to 14 on B1", "sz"),
+    ("getFormat().getFont().setUnderline(ExcelScript.RangeUnderlineStyle.single)",
+     "Underline B1", "u"),
+    ('setNumberFormatLocal("0.00%")', "Apply percentage format to B1", "percent"),
+    ('setValue("April")', "Enter April in B1", "value"),
+    ('setFormulaLocal("=SUM(A1:A3)")', "Write the sum of A1:A3 in B1", "formula"),
+])
+def test_expanded_workbook_tasks(tmp_path, method, instruction, operation):
+    raw = tmp_path / "raw"
+    cache = raw / "workbooks"
+    cache.mkdir(parents=True)
+    (raw / "LICENSE").write_text("fixture")
+    book = Workbook()
+    book.active.title = "Data"
+    book.active["A1"] = 5
+    url = "https://example.com/workbook"
+    book.save(cache / ie.cache_name(url))
+    script = ('function main(workbook: ExcelScript.Workbook) { let selectedSheet = '
+              'workbook.getActiveWorksheet(); selectedSheet.getRange("B1").' + method + '; }')
+    record = dict(metadata={"filename": url}, input=instruction, output=script)
+    (raw / "instruct_excel_benchmark.json").write_text(json.dumps([
+        record, dict(record, input=instruction + " on SheetXYZ")]))
+    args = options(raw, tmp_path / "out", workbook_cache=cache)
+    ie.prepare(args, formulas=operation == "formula")
+    manifest = json.loads((args.output_dir / "conversion_manifest.json").read_text())
+    accepted, rejected = manifest["records"]
+    assert accepted["assertion"]["operation"] == operation
+    assert rejected["reason"] == "ambiguous_or_conflicting_sheet"
+    expected = load_workbook(args.output_dir / "ie-00000/tests/expected.xlsx")
+    assert not equivalent(expected, book)
+    assert apply(book, accepted["assertion"]) and equivalent(expected, book)

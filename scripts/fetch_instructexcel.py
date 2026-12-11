@@ -16,6 +16,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset-root", type=Path, required=True)
     p.add_argument("--workbook-cache", type=Path, required=True)
+    p.add_argument("--include-formulas", action="store_true")
     args = p.parse_args()
     cache = args.workbook_cache
     cache.mkdir(parents=True, exist_ok=True)
@@ -24,7 +25,13 @@ def main():
         try:
             candidate(row)
         except ValueError:
-            continue
+            if not args.include_formulas:
+                continue
+            from agent_research.benchmarks.adapters.workbook_tasks.formula_tasks import formula_candidate
+            try:
+                formula_candidate(row)
+            except ValueError:
+                continue
         url = row["metadata"]["filename"]
         if urlsplit(url).scheme in ("https", "http"):
             urls.add(url)

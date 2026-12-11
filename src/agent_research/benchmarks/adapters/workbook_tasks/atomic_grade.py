@@ -1,6 +1,7 @@
 """Score an atomic edit against a private reference using workbook semantics."""
 from copy import copy
 import json
+import re
 from pathlib import Path
 from xml.etree.ElementTree import tostring
 
@@ -21,8 +22,16 @@ def apply(book, spec):
                 if cell.fill.patternType == "solid" and color.type == "rgb" and color.rgb[-6:].upper() == value[-6:]:
                     continue
                 cell.fill = PatternFill(patternType="solid", fgColor=value)
-            elif op in ("bold", "italic"):
-                if bool(getattr(cell.font, op)) == value:
+            elif op == "percent":
+                if target_matches(cell, op, value):
+                    continue
+                cell.number_format = value
+            elif op in ("value", "formula"):
+                if cell.value == value and type(cell.value) is type(value):
+                    continue
+                cell.value = value
+            elif op in ("sz", "u", "bold", "italic"):
+                if target_matches(cell, op, value):
                     continue
                 font = copy(cell.font)
                 setattr(font, op, value)
@@ -90,6 +99,12 @@ def target_matches(cell, operation, value):
         fill = cell.fill
         return (fill.patternType == "solid" and fill.fgColor.type == "rgb"
                 and fill.fgColor.rgb[-6:].upper() == value[-6:].upper())
+    if operation == "percent":
+        return bool(re.fullmatch(r"0(?:\.0+)?%", cell.number_format))
+    if operation == "value":
+        return cell.value == value and type(cell.value) is type(value)
+    if operation in ("sz", "u"):
+        return getattr(cell.font, operation) == value
     if operation in ("bold", "italic"):
         return bool(getattr(cell.font, operation)) == value
     current = getattr(cell.alignment, operation)
@@ -141,6 +156,12 @@ def main():
             # Only candidate decoding is counted as a malformed submission.
             invalid = True
         else:
+            if spec["operation"] == "percent" and spec["sheet"] in actual:
+                left, top, right, bottom = range_boundaries(spec["range"])
+                for row in actual[spec["sheet"]].iter_rows(min_row=top, max_row=bottom, min_col=left, max_col=right):
+                    for cell in row:
+                        if target_matches(cell, "percent", spec["value"]):
+                            cell.number_format = expected[spec["sheet"]][cell.coordinate].number_format
             reward = int(equivalent(expected, actual))
             modification, regression = measure(expected, actual, spec)
             if reward:
