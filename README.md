@@ -1108,3 +1108,9 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 ### 2026-12-11 · InstructExcel 工作簿任务扩充
 
 原子操作扩充版含 56 题、32 个工作簿，目录为 `datasets/instructexcel-workbook-atomic-expanded`。历史 28 题仍可通过原目录复现。**instructExcel 派生的公式题**单独放在 `datasets/instructexcel-derived-formulas`，共 13 题、5 个工作簿。公式评分检查原输入及两组变化输入上的重算结果。生成命令、类别数量、评分规则与现有划分见[数据准备说明](docs/data_preparation/workbook_benchmarks.md)。
+
+## 2026-12-12：CodeBuddy 上的 GEPA 和 SkillOpt
+
+两个实验入口可直接选用 [GEPA 配置](configs/experiments/gepa_v1_codebuddy.yaml) 和 [SkillOpt 配置](configs/experiments/skillopt_v1_codebuddy.yaml)。两者保留 CodeBuddy Code 2.109.3 的原生并行工具语义、`context_management` 和 `ssb-tools`。GEPA 的 A、B 两组仅改变状态提醒时机。SkillOpt 的默认技能位置为 system。两个方法分别用各自的初始候选作为对照。
+
+运行命令、候选部署、上下文预算和 Docker 验证见 [CodeBuddy 实验说明](docs/baselines/codebuddy.md#gepa-和-skillopt)。实验入口的 `--smoke` 使用合成评分。另有使用真实 CLI、Harbor、Docker 和 verifier 的脚本响应测试，覆盖单题、批量快照与轨迹回读。

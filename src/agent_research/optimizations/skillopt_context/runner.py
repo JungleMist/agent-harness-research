@@ -11,6 +11,8 @@ from skillopt.skill import normalize_skill_markdown, validate_skill_markdown
 from skillopt.trainer import read, save
 from skillopt.types import DEFAULT_MAX_CHARS, EvalScore, SkillCandidate, SkillSpec, TaskRollout, digest
 
+from agent_research.optimizations.rollout import reject_context_overflow, summarize_action as _action
+
 from .manifest import SkillOptContextConfig
 
 
@@ -133,24 +135,6 @@ class OptimizerTransport:
         return reply
 
 
-def _action(name: str, args) -> dict:
-    if isinstance(args, str):
-        try:
-            args = json.loads(args)
-        except ValueError:
-            args = {}
-    args = args if isinstance(args, dict) else {}
-    if name == "view_xlsx" and args.get("mode") in ("list", "content"):
-        return {"tool": name, "mode": args["mode"]}
-    if name == "bash":
-        operations = re.findall(
-            r"\b(?:load_workbook|read_excel|save|copy|iter_rows|python3|libreoffice|ls|cp|test|mkdir)\b",
-            str(args.get("command", "")),
-        )
-        return {"tool": name, "operations": list(dict.fromkeys(operations))}
-    return {"tool": name}
-
-
 def _trace(paths: list[Path]) -> dict:
     if len(paths) != 1:
         return {}
@@ -171,22 +155,7 @@ def summary_record(dataset: Path, output: Path, item: dict, category: str) -> Ta
     metadata = (trial_result.get("agent_result") or {}).get("metadata") or {}
     exit_status = info.get("exit_status") or metadata.get("exit_status") or item.get("model_failure") or ""
 
-    # Context-window overflow is out of research scope and must abort as a config error, never a valid score.
-    overflow_hit = (
-        info.get("baseline_exit_reason") == "exit_context"
-        or metadata.get("baseline_exit_reason") == "exit_context"
-        or "ContextWindowExceededError" in str(item.get("model_failure") or "")
-        or "ContextWindowExceededError" in str(info.get("exit_status") or "")
-        or any(
-            m.get("role") == "exit" and m.get("extra", {}).get("baseline_exit_reason") == "exit_context"
-            for m in native.get("messages", [])
-        )
-    )
-    if overflow_hit:
-        raise RuntimeError(
-            f"Context window exceeded on task {task}; fix model/context_management budget before running SkillOpt"
-        )
-
+    reject_context_overflow(item, native, trial_result)
     context = trace_info.get("context_management", {})
     log = trace_info.get("skillopt_context", {}).get("exposure_log", [])
     skill_exposed = bool(log) and all(bool(row.get("exposed", False)) for row in log)

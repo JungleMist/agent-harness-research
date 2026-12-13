@@ -187,7 +187,9 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
         raise ValueError("agent config prompt_config must name a prompt YAML")
     if configured_prompt is not None and preset_path is not None:
         configured_resolved = (agent_path.parent / Path(configured_prompt).expanduser()).resolve()
-        if configured_resolved != preset_path and active_opt[4](configured_resolved) != "weak":
+        # A template-only profile (e.g. CodeBuddy) supplies no competing seed.
+        if (configured_resolved != preset_path and active_opt[4](configured_resolved) != "weak"
+                and {"gepa_slots", "skillopt_skill"} & _mapping(configured_resolved).keys()):
             raise ValueError(
                 f"agent config prompt_config ({configured_prompt}) conflicts with {active_opt[0]}.seed_preset ({preset!r})"
             )

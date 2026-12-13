@@ -10,13 +10,17 @@ from uuid import uuid4
 from agent_research.agents.base import ExitStatus, StopDecision
 from agent_research.common import llm
 from agent_research.common.config import extension_options
-from agent_research.common.smoke import SMOKE_COMMANDS, SMOKE_SUMMARY, bash_smoke_commands, scripted_response
+from agent_research.common.smoke import (
+    SMOKE_COMMANDS, SMOKE_SUMMARY, bash_smoke_commands, resolve_smoke_call,
+    scripted_response, spreadsheet_smoke_calls,
+)
 from agent_research.optimizations.context_management import (
     ContextManagementConfig, ContextPipeline, ContextWindowExceededError, input_limit, summary_usage_entry,
 )
 from agent_research.optimizations.gepa_context.injection import GepaContextRuntime
 from agent_research.optimizations.skillopt_context.injection import SkillOptContextRuntime
-from agent_research.tools.spreadsheet import SSB_TOOLS, SUBMIT_TOOL, VIEW_TOOL
+from agent_research.prompts.spreadsheetbench import task_context
+from agent_research.tools.spreadsheet import SSB_TOOLS
 from .events import BatchLedger, PARALLEL_POLICY
 
 
@@ -73,7 +77,18 @@ class Session:
         self.admitted = []
         self.ssb = extension_options(self.config, "ssb-tools") is not None
         self.translated = {}
-        self.commands = iter(bash_smoke_commands(task) or SMOKE_COMMANDS[:2])
+        self.format_errors = set()
+        self.smoke_calls = None
+        if smoke:
+            try:
+                workbook = task_context(task) if self.ssb else None
+            except ValueError:
+                workbook = None  # Generic CodeBuddy tasks need no workbook.
+            if workbook:
+                self.smoke_calls = spreadsheet_smoke_calls(workbook, "spreadsheet")
+            else:
+                self.smoke_calls = (("Bash", {"command": cmd, "description": "Smoke check"})
+                                    for cmd in (bash_smoke_commands(task) or SMOKE_COMMANDS[:2]))
         self.prompts = dict(self.config.get("prompts") or self.config["agent"])
         self.gepa = self.skill = None
         if (opt := extension_options(self.config, "gepa_context")) is not None:
@@ -134,7 +149,7 @@ class Session:
 
     def settle(self, outcomes):
         self.ledger.settle(outcomes)
-        if any(self.translated.get(key, {}).get("function", {}).get("name") == "submit"
+        if any(key not in self.format_errors and self.translated.get(key, {}).get("function", {}).get("name") == "submit"
                and self.ledger.returns.get(key) == 0 for key in self.admitted):
             self.status = "Submitted"
         if self.ledger.stop:
@@ -164,36 +179,27 @@ class Session:
                 message["tool_calls"] = [self.translated.get(c["id"], c) for c in message["tool_calls"]]
             if message["role"] == "tool" and self.gepa:
                 key = message["tool_call_id"]
-                if self.ledger.returns.get(key) not in (None, 0):
-                    _append_content(message, "\n" + self.gepa.config.slots["tool_error_recovery"])
-                elif isinstance(message.get("content"), str) and message["content"].startswith("Error:"):
+                rc = self.ledger.returns.get(key)
+                message["extra"] = {"returncode": rc}
+                if key in self.format_errors:
                     _append_content(message, "\n" + self.gepa.config.slots["format_recovery"])
+                elif rc not in (None, 0) or key in self.ledger.timeouts or (
+                    frame["outcomes"].get(key, {}).get("hook_event_name") == "PostToolUseFailure"
+                ):
+                    _append_content(message, "\n" + self.gepa.config.slots["tool_error_recovery"])
         if not self.messages:
             self.messages.extend(deepcopy(raw))
         self.tools = req["tools"] + (SSB_TOOLS if self.ssb else [])
         if self.gepa:
-            # Apply the shared trigger to each completed action, in declaration order.
-            self.gepa.pending = None
-            if self.admitted:
-                batch = [m for m in raw if m.get("role") == "tool" and m.get("tool_call_id") in self.admitted]
-                previous = next((m for m in reversed(raw) if m.get("tool_calls")), None)
-                if previous:
-                    normalized = deepcopy(previous)
-                    for call in normalized["tool_calls"]:
-                        if call["function"]["name"] == "Bash":
-                            call["function"]["name"] = "bash"
-                    for key in self.admitted:
-                        for tool in batch:
-                            if tool["tool_call_id"] == key:
-                                self.gepa.before_prepare([normalized, dict(tool, extra={"returncode": self.ledger.returns.get(key)})])
-                                if self.gepa.pending:
-                                    break
-                        if self.gepa.pending:
-                            break
-            self.gepa.raw = raw
+            completed = [key for key in self.admitted if key not in self.format_errors]
+            self.gepa.before_prepare(raw, completed_ids=completed)
+        if self.skill:
+            self.skill.before_prepare(raw)
         prepared = self.pipeline.prepare(raw)
         if self.gepa:
             prepared = self.gepa.outbound(prepared)
+        if self.skill:
+            prepared = self.skill.outbound(prepared)
         outbound = llm.api_messages(prepared)
         size = self.count(outbound)
         if size > self.input:
@@ -204,9 +210,13 @@ class Session:
             if extension:
                 extension.audit(outbound)
         if self.smoke:
-            cmd = next(self.commands, None)
-            response = scripted_response(self.model, call=("Bash", {"command": cmd, "description": "Smoke check"}),
-                call_id=str(uuid4())) if cmd else scripted_response(self.model, summary=True, content="Finished")
+            call = next(self.smoke_calls, None)
+            if call:
+                name, args = call
+                args = resolve_smoke_call(name, args, raw)
+                response = scripted_response(self.model, call=(name, args), call_id=str(uuid4()))
+            else:
+                response = scripted_response(self.model, summary=True, content="Finished")
         else:
             response = self.transport.request(outbound, tools=self.tools)
         self.charge(response)
@@ -214,31 +224,45 @@ class Session:
         msg = body["choices"][0]["message"]
         calls = msg.get("tool_calls", [])
         original = deepcopy(msg)
-        valid_names = {schema["function"]["name"] for schema in self.tools}
-        logical_names = {}
-        for call in calls:
-            fn = call["function"]
-            name = fn["name"]
-            logical_names[call["id"]] = name
-            if name not in valid_names:
-                self.translated[call["id"]] = deepcopy(call)
-                call["function"] = _bash_error(name, f"Error: Command {name!r} not found in list of available commands.")
-                continue
-            if self.ssb and name in ("view_xlsx", "submit"):
-                schema_params = (VIEW_TOOL if name == "view_xlsx" else SUBMIT_TOOL)["function"]["parameters"]
-                args, err = _validate_tool_args(schema_params, fn.get("arguments"))
-                self.translated[call["id"]] = deepcopy(call)
-                if err is not None:
-                    call["function"] = _bash_error(name, err)
-                else:
-                    keys = VIEW_TOOL["function"]["parameters"]["properties"]
-                    command = (shlex.join(["view_xlsx", *(str(args[k]) for k in keys if k in args)])
-                               if name == "view_xlsx" else "printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n'")
-                    call["function"] = {"name": "Bash", "arguments": json.dumps({"command": command, "description": name})}
+        logical_names = self._translate_calls(calls, frame)
         self.ledger.release(calls, logical_names=logical_names)
         self.admitted = [call["id"] for call in calls]
         self.messages.append(dict(original, extra={"response": {"usage": body.get("usage", {})}}))
         return {"response": body}
+
+    def _translate_calls(self, calls, frame):
+        """Translate the CLI copy only. Keep original calls for history and audit."""
+        schemas = {tool["function"]["name"]: tool["function"] for tool in self.tools}
+        logical_names = {}
+        for call in calls:
+            key, fn = call["id"], call["function"]
+            name = fn["name"]
+            logical_names[key] = name
+            # Shared spreadsheet seeds and transferred candidates can use lowercase bash.
+            alias = self.ssb and name == "bash" and "Bash" in schemas
+            if name in schemas and not alias and not (self.ssb and name in ("view_xlsx", "submit")):
+                continue
+            self.translated[key] = deepcopy(call)
+            if not alias and name not in schemas:
+                error = f"Error: Command {name!r} not found in list of available commands."
+            else:
+                schema = schemas["Bash" if alias else name]["parameters"]
+                args, error = _validate_tool_args(schema, fn.get("arguments"))
+                if alias and not error and not isinstance(args.get("command"), str):
+                    error = "Error: Expected a command string."
+            if error:
+                self.format_errors.add(key)
+                call["function"] = _bash_error(name, error)
+            elif alias:
+                fn["name"] = logical_names[key] = "Bash"
+            else:
+                if name == "view_xlsx":
+                    values = [str(args[k]) for k in schema["properties"] if k in args]
+                    command = shlex.join([frame["viewer_path"], *values])
+                else:
+                    command = "printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n'"
+                call["function"] = {"name": "Bash", "arguments": json.dumps({"command": command, "description": name})}
+        return logical_names
 
     def event(self, event):
         if event["type"] == "result":
@@ -251,9 +275,11 @@ class Session:
                     if isinstance(content, list):
                         content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict))
                     timed_out = bool(raw.get("interrupted") and raw.get("signal") in ("SIGTERM", "SIGKILL"))
-                    self.messages.append(dict(role="tool", tool_call_id=block["tool_use_id"], content=content,
-                                              extra={"returncode": raw.get("exitCode"), "raw_output": content,
-                                                     "timed_out": timed_out}))
+                    key = block["tool_use_id"]
+                    extra = {"returncode": raw.get("exitCode"), "raw_output": content, "timed_out": timed_out}
+                    if key in self.format_errors:
+                        extra["interrupt_type"] = "FormatError"
+                    self.messages.append(dict(role="tool", tool_call_id=key, content=content, extra=extra))
 
     def finish(self, frame):
         self.settle(frame["outcomes"])

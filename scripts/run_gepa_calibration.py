@@ -95,7 +95,7 @@ def trial_artifacts(dataset, execution_dir):
             continue
     results = scored
     protocols = sorted(execution_dir.rglob("run_protocol.json"))
-    trajectories = sorted(execution_dir.rglob("mini-swe-agent.trajectory.json"))
+    trajectories = sorted(execution_dir.rglob("agent/*.trajectory.json"))
     requests = sorted(execution_dir.rglob("requests.jsonl")) if dataset != "ssb2" else []
     return results, protocols, trajectories, requests
 

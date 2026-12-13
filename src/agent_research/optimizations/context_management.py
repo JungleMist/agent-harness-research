@@ -219,9 +219,12 @@ class ContextCompactor:
             try:
                 updated_summary = self._summarize_steps(steps[self.covered_steps : self.covered_steps + available])
                 self.summary = updated_summary
-            except CostLimitExceededError:
+            except (CostLimitExceededError, ContextWindowExceededError):
                 raise
             except Exception as exc:
+                # A provider context rejection must not turn into a scored, degraded run.
+                if type(exc).__name__ == "ContextWindowExceededError":
+                    raise
                 self.logger.warning("Context summary failed; dropping older completed steps: %s", exc)
                 self.summary = (
                     self.summary + "\nEarlier completed steps were omitted after a summary failure."

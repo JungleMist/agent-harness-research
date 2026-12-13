@@ -12,7 +12,7 @@
 | 单命令时限 | Bash 默认和最高时限均为 250 ms；命令先等待 2 s，再写文件 | 超时调用的写入未发生，记录 `interrupted=true`。主动给 shell 发送 SIGTERM 的对照为 `interrupted=false`。两者均可出现 `signal=SIGTERM`。 |
 | 连续三次超时 | 单一模型响应依次声明三个超时命令和第四个写文件命令 | 自然运行产生写入并以 success 结束。实时读取 stdout，在第三条中断结果抵达时检查，第四个命令已写入文件；当时只收到一次模型请求。 |
 | 原生工具钩子 | 为 Bash 注册同步 PreToolUse、PostToolUse、PostToolUseFailure，记录顺序 | 四次前置钩子均先被调用。第四个成功写入的后置钩子先于三个超时后置钩子完成。 |
-| 工作台运行与优化 | Harbor Job、verifier、批量入口、RSI、GEPA、SkillOpt、真实模型 | 已通过 `codebuddy` harness（`ResearchCodeBuddyAgent`）接入 registry；Harbor Docker 验证使用真实任务镜像和脚本化端点，全量批量/真实模型实验按配置执行。 |
+| 工作台运行与优化 | Harbor Job、verifier、批量入口、GEPA、SkillOpt | 在同一工作簿上用脚本响应验证了 GEPA 的两种提醒时机与 SkillOpt 技能注入，原生轨迹与 ATIF 曝光记录一致。未评估真实模型收益。 |
 
 实测输出使用白名单保留字段，省略主机路径、请求头、CLI 自带系统提示和会话标识。每个场景有完整的已采集请求摘要和工具输入/结果。正常案例聚合的 CLI `num_turns` 为 4，模型请求为 2，实际工具执行为 1，应分别计数。[六组实测夹具](../../tests/fixtures/codebuddy/2.109.3/) · [全局执行策略](../../src/agent_research/common/execution.py)
 
@@ -44,3 +44,34 @@ docker run --rm --network none \
 ## 接入决策
 
 已决定接受 `after_released_batch` 策略：保留 CodeBuddy 原生单响应并发工具执行，由宿主端 `BatchLedger` 按模型声明顺序统计连续 Bash 超时；一旦连续超时达到 3 次，在该批工具全部结算后、下一次模型请求前终止运行并置为 `TimeExceeded`（见 `src/agent_research/agents/codebuddy/events.py` 中的 `PARALLEL_POLICY` 与 `src/agent_research/agents/codebuddy/manifest.py` 中的 `MANIFEST.limits`）。该行为作为 `codebuddy` harness 的固定基础语义，在所有处理组与对照组之间保持一致。
+
+## GEPA 和 SkillOpt
+
+从项目根目录执行。以下命令只检查任务划分与配置，不调用模型，不生成输出目录。将 `--dry-run` 换成 `--smoke` 可用合成评分走完优化、导出和留出评测流程。真实实验须移除这两个标志，使用独立的新输出目录。
+
+```bash
+uv run --locked python scripts/run_gepa_experiment.py \
+  --experiment-config configs/experiments/gepa_v1_codebuddy.yaml \
+  --dataset datasets/mini-dataset --phase all --dry-run --output results/gepa-codebuddy
+
+uv run --locked python scripts/run_skillopt_experiment.py \
+  --experiment-config configs/experiments/skillopt_v1_codebuddy.yaml \
+  --dataset datasets/mini-dataset --phase all --dry-run --output results/skillopt-codebuddy
+```
+
+- 两个配置沿用各自 v1 实验的划分、优化预算与模型档案。默认 `weak`，可选 `--seed-preset standard` 或 `strong`。真实运行前确认主体和反思模型的实际服务窗口，给原生系统提示、工具定义和分词误差留余量。CodeBuddy 的单题调用上限是 100 次，含摘要。现有 mini-SWE 的对应配置为 50 次，跨 harness 比较时需考虑这个差异。
+- GEPA 的 A 组使用 `codebuddy_gepa.yaml`，首次成功查看工作簿后提醒。B 组使用 `codebuddy_gepa_bash.yaml`，首次执行 Bash 后提醒。并行工具按声明顺序挑选触发项，提醒仅出现在下一次请求的对应工具结果中。格式错误与执行失败使用不同的恢复槽。启用 `ssb-tools` 时兼容共享种子中的小写 `bash`，由原生 `Bash` 执行。原始动作保留模型发出的名称，反思记录将两种拼写统一为 `bash`。
+- SkillOpt 使用 `codebuddy_skillopt.yaml`，技能可放在 system 或 instance。每次主体请求均在上下文处理完成后记录曝光。查看 `agent/codebuddy.trajectory.json` 的 `info.gepa_context` 或 `info.skillopt_context`，对应信息同步到 ATIF 的 `extra`。两种优化互斥。
+- 复用候选时，单题和批量入口均可传 `--gepa-candidate` 或 `--skillopt-skill`。要复现训练时的提示模板，可以配合原实验的 agent 快照和显式 `--model-config` 使用。GEPA 快照为 `config_snapshot/A.yaml` 或 `B.yaml`，候选为 `seed_42/A/search/locked_candidate.json` 或 B 组对应文件。SkillOpt 快照为 `config_snapshot/agent.yaml`，技能为 `seed_42/best_skill.md`。直接指定 CodeBuddy agent 配置时默认使用通用 CodeBuddy 模板，实验的预设种子会选择工作簿模板。
+- 独立终评 `scripts/run_gepa_final_eval.py --dataset ssb2` 支持显式 `--experiment-config configs/experiments/gepa_v1_codebuddy.yaml`。使用相应的 `--split-file` 和 `--dataset-root`，在 arms 文件中明确指定 A 或 B。`post_submission_repair` 的 R 组仍仅支持 mini-SWE。
+
+### 回归验证
+
+准备好上文所列运行时以及本机任务镜像后执行下列测试。测试使用脚本响应，不连接模型服务。
+
+```bash
+uv run --locked pytest -q tests/unit/test_codebuddy.py
+RUN_DOCKER_TESTS=1 uv run --locked pytest -q tests/integration/test_codebuddy_optimizations.py
+```
+
+Docker 测试将实验生成的候选和技能经批量快照交给单题子进程，在 `debugging-01-02` 上查看工作簿、复制输入、确认输出并提交。测试检查工具返回码、工作簿交付、请求哈希、曝光和评分回读。脚本没有修复工作簿，二值评分为零符合预期。该验证不能推断真实模型的优化收益。

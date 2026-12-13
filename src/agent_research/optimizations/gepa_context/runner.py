@@ -8,6 +8,8 @@ import time
 from gepa.engine import BudgetReached, read, save
 from gepa.types import SLOT_NAMES, Candidate, EvalScore, TaskRollout, digest
 
+from agent_research.optimizations.rollout import reject_context_overflow, summarize_action as _action
+
 from .diagnostics import derive_task_visible_diagnostics
 from .manifest import GepaContextConfig
 
@@ -108,25 +110,6 @@ class ReflectorTransport:
         return reply
 
 
-def _action(name, args):
-    """Preserve operation kinds, omitting shell payloads, cell values and paths."""
-    if isinstance(args, str):
-        try:
-            args = json.loads(args)
-        except ValueError:
-            args = {}
-    args = args if isinstance(args, dict) else {}
-    if name == "view_xlsx" and args.get("mode") in ("list", "content"):
-        return {"tool": name, "mode": args["mode"]}
-    if name == "bash":
-        operations = re.findall(
-            r"\b(?:load_workbook|read_excel|save|copy|iter_rows|python3|libreoffice|ls|cp|test|mkdir)\b",
-            str(args.get("command", "")),
-        )
-        return {"tool": name, "operations": list(dict.fromkeys(operations))}
-    return {"tool": name}
-
-
 def _trace(paths):
     if len(paths) != 1:
         return {}
@@ -145,6 +128,8 @@ def summary_record(dataset, output, item, category):
     atifs = list(trial_path.glob("jobs/*/*/agent/trajectory.json"))
     atif = _trace(atifs)
     trace_info = (atif.get("extra") or {}) | info
+    trial_result = _trace(list(trial_path.glob("jobs/*/*/result.json")))
+    reject_context_overflow(item, native, trial_result)
     context = trace_info.get("context_management", {})
     log = trace_info.get("gepa_context", {}).get("exposure_log", [])
     exposed = tuple(k for k in SLOT_NAMES if any(row["slots"][k]["exposed"] for row in log))
@@ -185,7 +170,6 @@ def summary_record(dataset, output, item, category):
         outcome_category = "strict_pass" if rewards.get("reward") == 1 else "wrong_result"
     else:
         outcome_category = "unknown"
-    trial_result = _trace(list(trial_path.glob("jobs/*/*/result.json")))
     metadata = (trial_result.get("agent_result") or {}).get("metadata") or {}
     exit_status = info.get("exit_status") or metadata.get("exit_status") or item.get("model_failure") or ""
     score = EvalScore(

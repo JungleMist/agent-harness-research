@@ -67,6 +67,7 @@ class GepaContextRuntime:
         self.config = GepaContextConfig.model_validate(options)
         self.log = []
         self.pending = None
+        self.pending_id = None
         self.fired = False
         self.raw = ()
 
@@ -87,48 +88,54 @@ class GepaContextRuntime:
             result[field] = result[field] + "\n" + literal
         return result
 
-    def before_prepare(self, messages):
+    def before_prepare(self, messages, *, completed_ids=None):
+        """Match a completed batch in declaration order, independent of result arrival."""
         self.raw = messages
         self.pending = None
-        if self.fired or not messages or messages[-1]["role"] != "tool":
+        self.pending_id = None
+        if self.fired or not messages:
             return
-        last = messages[-1]
-        call_id = last.get("tool_call_id")
-        for message in reversed(messages[:-1]):
-            if message["role"] != "assistant":
+        if completed_ids is None:
+            if messages[-1]["role"] != "tool":
+                return
+            completed_ids = [messages[-1].get("tool_call_id")]
+        if not completed_ids:
+            return
+        results = {m.get("tool_call_id"): m for m in messages if m["role"] == "tool"}
+        calls = {c["id"]: c["function"] for m in messages if m["role"] == "assistant"
+                 for c in m.get("tool_calls") or []}
+        for key in completed_ids:
+            if key not in results or key not in calls:
                 continue
-            for call in message.get("tool_calls") or []:
-                if call["id"] != call_id:
-                    continue
-                fn = call["function"]
-                bash = fn["name"] == "bash"
-                read = (
-                    bash
-                    and re.search(r"load_workbook|read_excel", fn["arguments"])
-                    and "input.xlsx" in fn["arguments"]
-                )
-                trigger = self.config.trigger
-                if (
-                    trigger == "after_first_view_xlsx"
-                    and (fn["name"] == "view_xlsx" or read)
-                    and last.get("extra", {}).get("returncode") == 0
-                ) or (trigger == "after_first_bash" and bash):
-                    self.pending = trigger
-                    self.fired = True
-            break
+            fn = calls[key]
+            bash = fn["name"] in ("bash", "Bash")
+            args = str(fn.get("arguments", ""))
+            read = bash and re.search(r"load_workbook|read_excel", args) and "input.xlsx" in args
+            trigger = self.config.trigger
+            if (
+                trigger == "after_first_view_xlsx"
+                and (fn["name"] == "view_xlsx" or read)
+                and results[key].get("extra", {}).get("returncode") == 0
+            ) or (trigger == "after_first_bash" and bash):
+                self.pending = trigger
+                self.pending_id = key
+                self.fired = True
+                break
 
     def outbound(self, prepared):
-        if self.pending and prepared and prepared[-1]["role"] == "tool":
-            prepared = [
-                *prepared[:-1],
-                dict(
-                    prepared[-1],
-                    content=prepared[-1]["content"]
-                    + "\n<state_reminder>"
-                    + self.config.slots["turn_state_reminder"]
-                    + "</state_reminder>",
-                ),
-            ]
+        if not self.pending:
+            return prepared
+        for i in reversed(range(len(prepared))):
+            message = prepared[i]
+            if message["role"] != "tool" or message.get("tool_call_id") != self.pending_id:
+                continue
+            suffix = "\n<state_reminder>" + self.config.slots["turn_state_reminder"] + "</state_reminder>"
+            content = message.get("content")
+            if isinstance(content, list):
+                content = [*content, {"type": "text", "text": suffix}]
+            else:
+                content = (content or "") + suffix
+            return [*prepared[:i], dict(message, content=content), *prepared[i + 1:]]
         return prepared
 
     def audit(self, messages):

@@ -76,7 +76,11 @@ def run(options):
                         self.send_error(409)
                         return
                     request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                    emit("request", {"request": request, "outcomes": outcomes()})
+                    frame = {"request": request, "outcomes": outcomes()}
+                    if options.get("viewer"):
+                        # The CLI's execution shell can reset PATH on startup.
+                        frame["viewer_path"] = str(viewer)
+                    emit("request", frame)
                     line = replies.get()
                     reply = json.loads(line) if line else {"stop": True}
                     if reply.get("stop"):

@@ -107,9 +107,9 @@ def test_session_rewrites_unknown_tools_and_bad_ssb_args_and_records_gepa(monkey
     session = Session(adapter, "task", {"name": "openai/test", "api_key": None, "base_url": None}, True, 5)
     bash_tool = {"type": "function", "function": {"name": "Bash", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}
 
-    # Turn 1: model emits an unknown tool name ("bash" lowercase) and malformed view_xlsx JSON.
+    # Turn 1: model emits an unknown tool name and malformed view_xlsx JSON.
     bad_calls = [
-        {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "ls"}'}},
+        {"id": "c1", "type": "function", "function": {"name": "unknown", "arguments": '{"command": "ls"}'}},
         {"id": "c2", "type": "function", "function": {"name": "view_xlsx", "arguments": "{not-json"}},
     ]
     def fake_response(*args, **kwargs):
@@ -150,8 +150,12 @@ def test_session_rewrites_unknown_tools_and_bad_ssb_args_and_records_gepa(monkey
             {"role": "tool", "tool_call_id": "c2", "content": "Error: invalid json"},
         ]},
     })
-    assert dict(session.ledger.tools) == {"bash": 1, "view_xlsx": 1}
+    assert dict(session.ledger.tools) == {"unknown": 1, "view_xlsx": 1}
     assert len(session.gepa.raw) == 5
+    log = session.gepa.log[-1]
+    assert log["trigger_event"] is None
+    assert log["slots"]["format_recovery"]["message_indices"] == [3, 4]
+    assert not log["slots"]["tool_error_recovery"]["exposed"]
 
 
 def test_session_event_timed_out_and_settle_error_no_duplicates():
@@ -263,3 +267,134 @@ def test_research_codebuddy_agent_end_to_end_mock(tmp_path, monkeypatch):
     metrics = json.loads((tmp_path / "logs/metrics.json").read_text())
     assert metrics["tool_calls_by_name"] == {"Bash": 1}
 
+
+
+@pytest.mark.parametrize("method", ["gepa", "skillopt"])
+def test_codebuddy_template_and_seed_are_independent(method, tmp_path):
+    from agent_research.common.config import extension_options
+    from agent_research.optimizations.gepa_context.manifest import load_seed_slots
+    from agent_research.optimizations.skillopt_context.manifest import load_seed_skill
+
+    base = yaml.safe_load((ROOT / f"configs/agents/codebuddy_{method}.yaml").read_text())
+    base["prompt_config"] = str(ROOT / "configs/prompts/codebuddy.yaml")
+    base["extensions"][0]["seed_preset"] = "strong"
+    path = tmp_path / "agent.yaml"
+    path.write_text(yaml.safe_dump(base))
+    cfg = load_adapter(path).config
+    assert cfg["prompts"]["instance_template"] == "{{ task }}"
+    opt = extension_options(cfg, method + "_context")
+    if method == "gepa":
+        assert opt["slots"] == load_seed_slots("strong")
+    else:
+        assert opt["skill_markdown"] == load_seed_skill("strong")
+
+
+@pytest.mark.parametrize("profile,target", [("codebuddy_gepa", "view"), ("codebuddy_gepa_bash", "first")])
+def test_gepa_parallel_reminder_by_call_id(profile, target, monkeypatch):
+    adapter = load_adapter(ROOT / f"configs/agents/{profile}.yaml")
+    session = Session(adapter, "task", {"name": "openai/test", "api_key": None, "base_url": None}, True, 5)
+    bash = {"name": "Bash", "parameters": {"properties": {"command": {"type": "string"}}}}
+    calls = [
+        {"id": "first", "function": {"name": "bash", "arguments": '{"command":"ls"}'}},
+        {"id": "view", "function": {"name": "view_xlsx", "arguments": '{"file_path":"a b.xlsx"}'}},
+        {"id": "second", "function": {"name": "Bash", "arguments": '{"command":"false"}'}},
+    ]
+    def scripted(*args, **kwargs):
+        message = {"role": "assistant", "tool_calls": calls if session.calls == 1 else []}
+        return SimpleNamespace(model_dump=lambda **kw: {"choices": [{"message": message}]})
+
+    monkeypatch.setattr("agent_research.agents.codebuddy.session.scripted_response", scripted)
+    history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"}]
+    req = {"model": "trial", "messages": history, "tools": [{"type": "function", "function": bash}]}
+    frame = {"request": req, "outcomes": {}, "viewer_path": "/tmp/path with spaces/view_xlsx"}
+    reply = session.request(frame)
+    message = reply["response"]["choices"][0]["message"]
+    assert [c["function"]["name"] for c in message["tool_calls"]] == ["Bash"] * 3
+    assert json.loads(message["tool_calls"][0]["function"]["arguments"])["command"] == "ls"
+    assert json.loads(message["tool_calls"][1]["function"]["arguments"])["command"] == (
+        "'/tmp/path with spaces/view_xlsx' 'a b.xlsx'"
+    )
+    history.append(message)
+    # Both eligible results are list-valued, out of declaration order and non-final.
+    for key in ("view", "first", "second"):
+        frame["outcomes"][key] = {"tool_response": {"exitCode": 2 if key == "second" else 0}}
+        history.append({"role": "tool", "tool_call_id": key, "content": [{"type": "text", "text": key}]})
+    session.request(frame)
+    slots = session.gepa.log[-1]["slots"]
+    assert slots["turn_state_reminder"]["message_indices"] == [3 if target == "view" else 4]
+    assert slots["tool_error_recovery"]["message_indices"] == [5]
+    assert not slots["format_recovery"]["exposed"]
+    assert "<state_reminder>" not in str(history)
+    assert session.messages[2]["tool_calls"][0]["function"]["name"] == "bash"
+    session.request(frame)
+    assert not session.gepa.log[-1]["slots"]["turn_state_reminder"]["exposed"]
+
+
+@pytest.mark.parametrize("method", ["gepa", "skillopt"])
+def test_codebuddy_native_reflection_and_context_error(method, tmp_path):
+    from agent_research.optimizations.gepa_context import runner as gepa
+    from agent_research.optimizations.skillopt_context import runner as skillopt
+    from scripts.run_gepa_calibration import trial_artifacts
+
+    runner = gepa if method == "gepa" else skillopt
+    task = "debugging-01-02"
+    trial = tmp_path / "tasks" / task / "jobs/job/trial"
+    (trial / "agent").mkdir(parents=True)
+    trace = trial / "agent/codebuddy.trajectory.json"
+    call = {"function": {"name": "Bash", "arguments": '{"command":"python3 private_script.py"}'}}
+    trace.write_text(json.dumps({"messages": [{"role": "assistant", "tool_calls": [call]}]}))
+    assert trial_artifacts("ssb2", tmp_path)[2] == [trace]
+    item = {"task": task, "status": "completed", "rewards": {"reward": 0}, "metrics": {}}
+    args = ROOT / "datasets/mini-dataset", tmp_path, item, "Debugging"
+    assert runner.summary_record(*args).actions == ({"tool": "bash", "operations": ["python3"]},)
+    (trial / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "ContextWindowExceededError"}}))
+    with pytest.raises(RuntimeError, match="Context window exceeded"):
+        runner.summary_record(*args)
+
+
+@pytest.mark.parametrize("placement,role", [("system", "system"), ("instance", "user")])
+def test_skillopt_survives_codebuddy_compaction(placement, role, monkeypatch):
+    from jinja2 import Template
+
+    adapter = load_adapter(ROOT / "configs/agents/codebuddy_skillopt.yaml")
+    adapter.config["extensions"][0]["placement"] = placement
+    adapter.config["extensions"][1]["context_compaction"]["recent_steps"] = 1
+    adapter.config["model"]["max_input_tokens"] = 1000
+    monkeypatch.setattr(Session, "count", lambda self, messages: 100 * len(messages))
+    session = Session(adapter, "task", {"name": "openai/test", "api_key": None, "base_url": None}, True, 10)
+    messages = [
+        {"role": "system", "content": Template(session.prompts["system_template"]).render()},
+        {"role": "user", "content": [{"type": "text", "text": Template(
+            session.prompts["instance_template"]).render(task="task")}]},
+    ]
+    for index in range(3):
+        call = {"id": str(index), "function": {"name": "Bash", "arguments": '{"command":"ls"}'}}
+        messages.extend([{"role": "assistant", "tool_calls": [call]},
+                         {"role": "tool", "tool_call_id": str(index), "content": "tool result"}])
+    session.request({"request": {"model": "trial", "messages": messages, "tools": []}, "outcomes": {}})
+    assert session.requests[0]["covered_steps"] == 2
+    assert len(session.summaries) == 1 and session.calls == 2
+    exposure, = session.trajectory()["info"]["skillopt_context"]["exposure_log"]
+    assert exposure["roles"] == [role] and exposure["exposed"]
+    assert exposure["messages_sha256"] == session.requests[0]["messages_sha256"]
+
+
+def test_codebuddy_summary_overflow_is_not_silently_dropped(monkeypatch):
+    from agent_research.optimizations.context_management import ContextWindowExceededError
+
+    adapter = load_adapter(ROOT / "configs/agents/codebuddy_skillopt.yaml")
+    adapter.config["extensions"][1]["context_compaction"]["recent_steps"] = 1
+    adapter.config["model"]["max_input_tokens"] = 1000
+
+    def count(self, messages):
+        return 1100 if len(messages) == 1 else 140 * len(messages)
+
+    monkeypatch.setattr(Session, "count", count)
+    session = Session(adapter, "task", {"name": "openai/test", "api_key": None, "base_url": None}, True, 5)
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"}]
+    for key in ("first", "second"):
+        messages.extend([{"role": "assistant", "tool_calls": [{"id": key}]},
+                         {"role": "tool", "tool_call_id": key, "content": "output"}])
+    with pytest.raises(ContextWindowExceededError, match="summary"):
+        session.request({"request": {"model": "trial", "messages": messages, "tools": []}, "outcomes": {}})
+    assert session.calls == 0 and not session.skill.log

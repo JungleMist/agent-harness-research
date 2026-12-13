@@ -74,6 +74,9 @@ def office_module():
 
 
 def resolve_atomic_profiles(args) -> dict:
+    """Resolve explicit Harbor profiles, preserving the original atomic defaults."""
+    ssb = getattr(args, "dataset", "atomic") == "ssb2"
+    default_env = ENVIRONMENT if ssb else ROOT / "configs/environments/harbor_docker_submission.yaml"
     exp_cfg = yaml.safe_load(args.experiment_config.read_text()) if args.experiment_config else {}
     agent_a = (
         args.agent_config
@@ -90,7 +93,7 @@ def resolve_atomic_profiles(args) -> dict:
     ).expanduser().resolve()
     env_path = (
         args.environment_config
-        or (ROOT / exp_cfg["environment_config"] if exp_cfg.get("environment_config") else ROOT / "configs/environments/harbor_docker_submission.yaml")
+        or (ROOT / exp_cfg["environment_config"] if exp_cfg.get("environment_config") else default_env)
     ).expanduser().resolve()
     prompt_path = None
     if args.prompt_config:
@@ -104,8 +107,14 @@ def resolve_atomic_profiles(args) -> dict:
         if exp_cfg.get("repair_config")
         else AGENTS["R"].resolve()
     )
+    # Never inherit another harness's timing or repair arm from historical defaults.
+    agents = {"A": agent_a}
+    harness = compose_config(agent_a, model_path, prompt_path)[0]["harness"]["name"]
+    for mechanism, path in (("B", agent_b), ("R", agent_r)):
+        if compose_config(path, model_path, prompt_path)[0]["harness"]["name"] == harness:
+            agents[mechanism] = path
     return {
-        "agents": {"A": agent_a, "B": agent_b, "R": agent_r},
+        "agents": agents,
         "model": model_path,
         "environment": env_path,
         "prompt": prompt_path,
@@ -117,7 +126,10 @@ def load_arms(dataset, arms_path, profiles=None):
     spec = read(arms_path)
     arms = {}
     default_slots = dict(SEED)
-    if dataset == "atomic" and profiles is not None:
+    default_mechanism = {"atomic": "A", "ssb2": "B", "office": "office"}[dataset]
+    if dataset in {"ssb2", "atomic"} and profiles is not None:
+        if default_mechanism not in profiles["agents"]:
+            default_mechanism = "A"
         composed, _ = compose_config(profiles["agents"]["A"], profiles["model"], profiles["prompt"])
         default_slots = GepaContextConfig.model_validate(
             extension_options(composed, "gepa_context")
@@ -134,7 +146,7 @@ def load_arms(dataset, arms_path, profiles=None):
             candidate = Candidate("c0", slots)
         arms[name] = dict(
             candidate=candidate,
-            mechanism=item.get("mechanism", "A" if dataset == "atomic" else ("B" if dataset == "ssb2" else "office")),
+            mechanism=item.get("mechanism", default_mechanism),
         )
     return arms
 
@@ -177,6 +189,8 @@ def build_plan(
     if not tasks or len(tasks) != len(set(tasks)):
         raise ValueError("Evaluation panel must contain distinct tasks")
     allowed = set(AGENTS) if dataset in {"ssb2", "atomic"} else {"office"}
+    if profiles is not None:
+        allowed.intersection_update(profiles["agents"])
     if not arms or any(item["mechanism"] not in allowed for item in arms.values()):
         raise ValueError(f"Expected arms with mechanisms from {sorted(allowed)}")
 
@@ -240,7 +254,7 @@ def build_plan(
         if split_path != historical_split.resolve():
             panel_status = "custom_panel_requires_exposure_review"
 
-    if dataset == "atomic" and profiles is not None:
+    if dataset in {"ssb2", "atomic"} and profiles is not None:
         profile_paths = [
             profiles["model"],
             profiles["environment"],
@@ -791,7 +805,11 @@ def main():
         parser.error("--dataset-root requires ssb2 or atomic")
 
     calibration = calibration_module()
-    profiles = resolve_atomic_profiles(args) if args.dataset == "atomic" else None
+    overrides = any((args.experiment_config, args.agent_config, args.model_config,
+                     args.prompt_config, args.environment_config))
+    profiles = None
+    if args.dataset == "atomic" or (args.dataset == "ssb2" and overrides):
+        profiles = resolve_atomic_profiles(args)
     arms = load_arms(args.dataset, args.arms, profiles=profiles)
     max_dispatches = args.max_dispatches if args.max_dispatches is not None else (36 if args.dataset == "atomic" else None)
     timebox_minutes = args.timebox_minutes if args.timebox_minutes is not None else (60.0 if args.dataset == "atomic" else None)
@@ -815,7 +833,7 @@ def main():
     plan = calibration.lock_plan(path, plan)
     if args.execute:
         load_dotenv(ROOT / ".env")
-        snapshots = _snapshot_atomic_profiles(plan, args.output) if args.dataset == "atomic" else None
+        snapshots = _snapshot_atomic_profiles(plan, args.output) if profiles is not None else None
         started_monotonic = time.monotonic()
         blocks = {task: [] for task in plan["tasks"]}
         for row in plan["rows"]:
