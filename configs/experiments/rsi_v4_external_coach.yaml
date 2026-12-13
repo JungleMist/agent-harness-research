@@ -1,0 +1,56 @@
+# Online RSI with an external large-model observer and coach
+# (scripts/run_rsi_experiment.py --rsi-model-config configs/models/remote_deepseek_flash_rsi.yaml).
+mechanism: online
+strategy: l1_l2
+online:
+  batch_size: 10
+  shuffle: true
+shuffle_seed: 42
+# Used by the offline mechanism.
+split_ratios:
+  train: 0.6
+  dev: 0.2
+  test: 0.2
+rounds: 2
+test_round: 2
+
+observer:
+  max_excerpts: 8
+  max_lessons: 6
+  max_excerpt_chars: 900
+  max_evidence_ids_per_lesson: 3
+  # The selection judge sees every evidence item plus all candidate packs; 8000 (rsi_v3)
+  # overflowed on real SpreadsheetBench evidence with this endpoint's tokenizer.
+  context_tokens: 24000
+  wall_seconds: 600
+  thinking: true
+  temperature: 0.7
+  self_consistency:
+    n: 3
+    candidate_wall_seconds: 150
+  # The external endpoint has no native thinking cap: thinking_tokens plus the answer allowance
+  # is sent as one total output cap (max_tokens includes reasoning there). Observed reasoning reached
+  # ~1,800 tokens at the default effort under a 2,048 allowance, so both layers reserve 4,096.
+  reasoning_budget:
+    mode: total_only
+    thinking_tokens: 4096
+    observation_answer_tokens: 512
+    synthesis_answer_tokens: 2048
+  output_retries: 2
+  length_fallback: true
+
+coach:
+  # The external coach spends most steps reading evidence before it writes the candidate:
+  # under 8 steps one of three calibration candidates ran out before writing and another wrote
+  # on its last step.
+  steps: 16
+  wall_seconds: 600
+  command_timeout: 30
+  thinking: true
+  temperature: 0.7
+  best_of_n: 3
+  reasoning_budget:
+    mode: total_only
+    thinking_tokens: 4096
+    answer_tokens: 2048
+  output_retries: 2

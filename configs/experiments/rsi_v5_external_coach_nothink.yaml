@@ -1,0 +1,51 @@
+# Online RSI with an external large-model observer and coach, reasoning (thinking) disabled.
+# Identical to rsi_v4_external_coach.yaml except observer.thinking/coach.thinking are false and the
+# L1 self_consistency block is absent: one observation-to-lesson trajectory per evolution and one
+# coach candidate. Reasoning budgets keep their answer allowances; the thinking allowance is unused
+# while thinking is off and is kept only as the frozen protocol value.
+mechanism: online
+strategy: l1_l2
+online:
+  batch_size: 10
+  shuffle: true
+shuffle_seed: 42
+# Used by the offline mechanism.
+split_ratios:
+  train: 0.6
+  dev: 0.2
+  test: 0.2
+rounds: 2
+test_round: 2
+
+observer:
+  max_excerpts: 8
+  max_lessons: 6
+  max_excerpt_chars: 900
+  max_evidence_ids_per_lesson: 3
+  context_tokens: 24000
+  wall_seconds: 600
+  thinking: false
+  temperature: 0.7
+  reasoning_budget:
+    mode: total_only
+    thinking_tokens: 4096
+    observation_answer_tokens: 512
+    synthesis_answer_tokens: 2048
+  output_retries: 2
+  length_fallback: true
+
+coach:
+  # The external coach spends most steps reading evidence before writing the candidate.
+  steps: 16
+  wall_seconds: 600
+  command_timeout: 30
+  thinking: false
+  temperature: 0.7
+  # Inert while thinking is off: L2 runs a single candidate (effective_n == 1). Kept at the
+  # protocol value so only the two requested changes differ from rsi_v4.
+  best_of_n: 3
+  reasoning_budget:
+    mode: total_only
+    thinking_tokens: 4096
+    answer_tokens: 2048
+  output_retries: 2

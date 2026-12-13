@@ -231,6 +231,16 @@ without complete summaries need separate task-level recovery, never implicit rer
 output layouts are read-only. `benchmarks/harbor_agent.py` writes ATIF enriched with native observation
 metadata (`common/atif.py`), including partial ATIF for failed runs; RSI relies on it.
 
+External coach (2026-12-12): `run_rsi_experiment.py --rsi-model-config MODEL_YAML` gives L1 and L2 an external model
+(default stays the subject's self-coach); the corpus whitelist is unchanged, `run_protocol.json` records `rsi_model`
+(no key), `--resume` refuses another RSI model, and `--wall-time` sits next to `--steps`. `model.thinking_style`
+(`chat_template_kwargs` default, `deepseek` for DeepSeek's native `thinking` object) is honored by every
+`resolve_thinking_config` caller; DeepSeek counts reasoning inside `max_tokens`, so its reasoning budgets use
+`mode: total_only`. Protocol `configs/experiments/rsi_v4_external_coach.yaml` + `configs/models/remote_deepseek_flash_rsi.yaml`;
+`scripts/analyze_rsi_online.py` summarizes online runs from their files, including three significance
+perspectives: all-paired effects, effects conditional on both streams delivering an output workbook, and the
+paired delivery-rate test (report §3).
+
 
 ## Observation truncation (2026-11-16)
 

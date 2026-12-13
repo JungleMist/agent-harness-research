@@ -121,6 +121,21 @@ def test_thinking_false_disables_reasoning_via_extra_body():
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
 
+def test_thinking_style_deepseek_switches_with_the_native_thinking_object():
+    from agent_research.common.llm import resolve_model_config, resolve_thinking_config
+    style = {"thinking_style": "deepseek"}
+    assert resolve_thinking_config({**style, "thinking": True}) == {}  # the endpoint default
+    assert resolve_thinking_config({**style, "thinking": False}) == {"extra_body": {"thinking": {"type": "disabled"}}}
+    assert resolve_thinking_config({**style, "enable_thinking": True}) == {"extra_body": {"thinking": {"type": "enabled"}}}
+    assert resolve_thinking_config({**style, "enable_thinking": False}) == {"extra_body": {"thinking": {"type": "disabled"}}}
+    with pytest.raises(ValueError, match="thinking_token_budget"):
+        resolve_thinking_config({**style, "enable_thinking": True, "thinking_token_budget": 2048})
+    with pytest.raises(ValueError, match="thinking_style"):
+        resolve_thinking_config({"thinking_style": "anthropic"})
+    with pytest.raises(ValueError, match="thinking_style"):
+        resolve_model_config({"name": "openai/x", "thinking_style": "anthropic"})
+
+
 def test_invalid_thinking_is_rejected():
     from agent_research.common.llm import resolve_thinking_config
     for value in (0, 1, "true", "false"):

@@ -1,0 +1,21 @@
+# External RSI observer/coach profile: DeepSeek-V4.1-Flash ("deepseek-flash") on the official
+# OpenAI-compatible API. thinking=true reaches the endpoint as its native thinking object
+# (model.thinking_style); chat_template_kwargs would be silently ignored there.
+# Environment-based profile: set DEEPSEEK_BASE_URL and DEEPSEEK_API_KEY.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/deepseek-flash
+  base_url: ${DEEPSEEK_BASE_URL}
+  api_key: ${DEEPSEEK_API_KEY}
+  cost_tracking: ignore_errors
+  thinking_style: deepseek
+  request_timeout: 300
+  retry:
+    retries: 20
+    min_wait: 10
+    max_wait: 120
+
+  # Declared RSI request budgets; the endpoint serves a 1,048,576-token window.
+  max_input_tokens: 256000
+  max_output_tokens: 4000

@@ -305,3 +305,26 @@ context_management.observation_truncation is implemented in the main project and
 ## SkillOpt context optimization (2026-12-08)
 
 Design: `docs/architecture/skillopt_context_optimization.md`. Clean-room stdlib package `src/skillopt/` (registered alongside `src/gepa/` and `src/rsi/` in `pyproject.toml`, zero `uv.lock` changes) + Harbor bridge `src/agent_research/optimizations/skillopt_context/` (`skillopt_context` extension across `mini_swe`, `micro`, and `swe_agent`, mutually exclusive with `gepa_context`). Entry point: `scripts/run_skillopt_experiment.py` with `configs/experiments/skillopt_v1*.yaml` and `configs/prompts/skillopt_swe{,_standard,_strong}.yaml` (8,400-char cap, protected `SLOW_UPDATE`/`APPENDIX` fences, 128-call budget, `best_skill.md` output); `run_harbor_task.py` and `run_benchmark.py` accept `--skillopt-skill` for `.md`/`.json` deployment and cross-cell evaluation.
+
+
+## External RSI coach (2026-12-12)
+
+`scripts/run_rsi_experiment.py --rsi-model-config MODEL_YAML` gives the L1 observer and L2 coach an external model; without it RSI stays the subject's self-coach. The corpus whitelist is unchanged (only this cell's own RSI-stream trajectories); `validate_observer_subject(external=True)` checks the source batch against the subject model and records both. `run_protocol.json` records `rsi_model` without the key, `--resume` refuses a different RSI model, and `--wall-time` now sits next to `--steps`. Such a cell measures acceptance of an external coach, not self-coaching; keep the RSI model fixed across compared cells. `model.thinking_style` (`chat_template_kwargs` default, or `deepseek`) selects the reasoning-switch request parameter; DeepSeek ignores chat-template kwargs and counts reasoning inside `max_tokens`, so judges/length fallbacks need the `deepseek` style and `reasoning_budget.mode: total_only`. Protocol: `configs/experiments/rsi_v4_external_coach.yaml` with `configs/models/remote_deepseek_flash_rsi.yaml` (online batch 10, L1 self-consistency n=3, L2 best-of-3). Analysis: `scripts/analyze_rsi_online.py`. See the README section of the same date and docs/architecture/rsi_self_improvement.md ("External observer and coach model").
+
+Thinking-off variant (2026-12-12, user-directed): `configs/experiments/rsi_v5_external_coach_nothink.yaml` sets
+`observer.thinking`/`coach.thinking` false and drops `observer.self_consistency`; `coach.best_of_n` stays a protocol
+value but L2 runs one candidate (`effective_n == 1`) while thinking is off. Reasoning budgets then send only the
+answer allowances (observer 512/2048, coach 2048); DeepSeek receives its native `thinking: {"type": "disabled"}`.
+Runs: `results/rsi-external-coach-nothink-20261212/`. Not comparable with thinking-on/n=3 cells.
+
+Results (2026-12-13): the user-specified thinking-off / no-self-consistency protocol completed 30/30 online batches on
+both cells (`results/rsi-external-coach-nothink-20261212/`). No detectable treatment effect: binary reward discordant
+1:1 (4B) and 0:2 (9B, p=0.5); paired continuous mean +3.32pp [−0.46, +6.99] (4B) and +1.25pp [−2.49, +4.99] (9B).
+RSI: 29 evolutions per cell, L1 success 26/29 and 27/29, L2 accepted 22/26 and 21/27; ~91% observer schema
+compliance. Three significance perspectives (report §3): all-paired no significant effect; conditional on both
+streams delivering, 4B regression accuracy +5.23pp (family CI [+0.29, +11.79], sign test n.s.); delivery rate
+overall +3.87pp (p=0.27) / +1.41pp (p=0.74), with 4B's 1-5-evolution dose at +12.86pp (p=0.093).
+Tool-error endpoints (report §5.4): guidance (errors per task/per 100 calls) shows no significant change;
+repair (format/execution recovery, repeat signatures) is directionally better under RSI (+1.6 to +7.4pp)
+but every interval crosses zero. The +7.0pp task-level error incidence in 4B is an exposure effect (more calls),
+not worse guidance. Report: docs/analysis/rsi-external-coach-20261212.md.
