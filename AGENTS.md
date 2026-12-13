@@ -93,7 +93,22 @@ Many planned files are **deliberately empty** until their phase starts: everythi
 - Model config lives in `configs/models/local_qwen38-27b.yaml` (default) or a selected `--model-config` profile (`model.name/base_url/api_key`). `--model` overrides the name; missing fields fall back to `AGENT_MODEL`, `OPENAI_BASE_URL`, `OPENAI_API_KEY` from `.env` (dotenv; already-set env vars win; values may be `${ENV_VAR}` refs). Never commit real keys or serialize them into trajectories/override configs.
 - `model.cost_tracking`: `auto` (default) relaxes to `ignore_errors` only for loopback/private-IP endpoints; public endpoints keep strict cost tracking. `cost=0` in results is a placeholder when prices are unknown, not evidence of free inference.
 - Request policy: `model.request_timeout` default 300s; `model.retry` default is 20 total attempts with random-exponential backoff 10–120s, retrying only timeouts, connection failures, rate limits, and server errors. SDK-level retries are disabled to avoid stacked retry layers; wall-clock budget still bounds everything.
-- `model.thinking` (boolean or null) is a request-level reasoning switch applied by `common/llm.py:resolve_thinking_config` in both mini and micro subject paths (`null` = endpoint default; `false` sends `extra_body.chat_template_kwargs.enable_thinking=false`). L1 observer and summary requests ignore it; the RSI experiment `coach` section requires an explicit boolean `thinking`.
+- Check `common/llm.py:resolve_thinking_config` before selecting a reasoning mode. In the current subject paths, omitting both switches, `model.thinking: null` or `model.thinking: true` leaves the endpoint default in effect. `model.thinking: false` sends only `enable_thinking=false`. The separate `model.enable_thinking` sends the specified boolean explicitly. Use one switch at a time. Audit each role separately. CodeBuddy summaries reuse the subject transport, while RSI coach has its own required boolean and observer settings are independent.
+
+### Featherless Qwen tool calls (2026-12-13)
+
+For Featherless Qwen3.5-4B/9B/27B and Qwen3.8-27B, follow the [diagnosis, request examples and preflight](docs/analysis/featherless-qwen-tool-calling-20261213.md). Apply this guidance only to the tested provider/model combination. Record the intended mode and the actual JSON sent to `/v1/chat/completions`.
+
+| Experiment mode | Required HTTP request body | Evidence and checks |
+|---|---|---|
+| Explicit OFF | `{"chat_template_kwargs":{"enable_thinking":false,"preserve_thinking":false}}` | Verified on 56 InstructExcel expanded tasks across four models (224 trials). |
+| Explicit ON with history preservation | `{"chat_template_kwargs":{"enable_thinking":true,"preserve_thinking":true}}` | Only a first-call probe per 27B model has passed. Verify the selected model and harness over multiple turns, including forwarding prior reasoning when supported, before claiming preserved history. |
+| Endpoint default | Omit `chat_template_kwargs` entirely | Label as default. Never infer explicit ON from `thinking: true` or from a successful tool call. |
+
+- **Implementation boundary.** The stock YAML schema does not accept `model.preserve_thinking`. Both single-flag requests failed the 27B replay. For explicit modes, use a Featherless-scoped request mapping in the experiment copy and verify the serialized body. The historical `offdrop.patch` covers only `thinking: false` in an isolated copy. It does not implement ON. Do not change unrelated providers or silently fall back to a single flag.
+- With the report's CodeBuddy mapping active, select ON with `model.enable_thinking: true`, OFF with `model.enable_thinking: false`, or default by omitting both switches. The mapping supplies the matching `preserve_thinking` value. Check that batch children actually load the mapped transport.
+- **Before scaling up**, with inference authorized, test each model using a harmless structured call and a real multi-turn Harbor task with `context_management`. Check tool definitions, `message.tool_calls`, matching tool results, file delivery and verifier reward separately. A tool-free summary or final answer can be valid. If a required tool is printed as XML/Markdown only, never execute the text. Diagnose before scaling, keep affected attempts separate and record any reruns. Scripted smoke and HTTP 200 alone cannot verify compatibility.
+- Keep the mode fixed across paired arms unless it is the intervention. Check context headroom including retained history, and keep credentials and raw reasoning out of diagnostic logs. Recheck provider behavior on later runs.
 
 ## Pinning and environment gotchas
 
