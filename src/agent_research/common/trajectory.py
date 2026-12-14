@@ -41,67 +41,66 @@ def _native_files(directory: Path) -> list[Path]:
 def _trials(root: Path):
     """Discover trial roots, excluding our exports and workbook/log artifacts."""
     for directory, dirs, files in os.walk(root, followlinks=False):
+        has_agent_dir = "agent" in dirs
         dirs[:] = sorted(d for d in dirs if d not in {
             _EXPORT_DIR, "artifacts", "verifier", "__pycache__", ".git"}
             and not (Path(directory) / d).is_symlink())
         path = Path(directory)
-        has_agent_trace = (path / "agent/trajectory.json").is_file() or bool(_native_files(path / "agent"))
+        has_agent_trace = has_agent_dir and (
+            (path / "agent/trajectory.json").is_file() or bool(_native_files(path / "agent")))
         has_root_trace = any(name == "trajectory.json" or name.endswith(".trajectory.json") for name in files)
         if not (has_agent_trace or has_root_trace or "result.json" in files or "config.json" in files):
             continue
-        result = _read(path / "result.json", []) or {}
-        config = _read(path / "config.json", []) or result.get("config") or {}
+        issues = []
+        result = _read(path / "result.json", issues)
+        if result is None:
+            issues.append(f"{path / 'result.json'}: result unavailable (unfinished or invalid)")
+            result = {}
+        config = _read(path / "config.json", issues) or result.get("config") or {}
         is_trial = (has_agent_trace or (has_root_trace and "__" in path.name)
                     or "task_name" in result or (isinstance(config, dict) and "task" in config)
                     or ("__" in path.name and "result.json" in files))
         if is_trial:
-            yield path
+            yield path, result, config, issues
             dirs[:] = []
 
 
-def _attempt(trial: Path, root: Path) -> dict:
-    issues: list[str] = []
-    result = _read(trial / "result.json", issues)
-    if result is None:
-        issues.append(f"{trial / 'result.json'}: result unavailable (unfinished or invalid)")
-    result = result or {}
-    config = _read(trial / "config.json", issues) or result.get("config") or {}
-    if not isinstance(config, dict):
-        issues.append(f"{trial}: invalid trial config")
-        config = {}
-    payload = None
-    source = None
-    format_name = None
+def _load_trajectory(trial: Path, root: Path, issues: list[str]):
     # Prefer ATIF; keep the original object without flattening messages or tools.
-    candidates = [(trial / "agent/trajectory.json", "atif", "steps"), (trial / "trajectory.json", "atif", "steps")]
-    candidates += [(path, path.name.removesuffix(".trajectory.json"), "messages")
-                   for directory in (trial / "agent", trial) for path in _native_files(directory)]
-    for candidate, kind, field in candidates:
+    def candidates():
+        yield trial / "agent/trajectory.json", "atif", "steps"
+        yield trial / "trajectory.json", "atif", "steps"
+        for directory in (trial / "agent", trial):
+            for path in _native_files(directory):
+                yield path, path.name.removesuffix(".trajectory.json"), "messages"
+
+    for candidate, kind, field in candidates():
         value = _read(candidate, issues)
         if value is None:
             continue
         if not isinstance(value.get(field), list):
             issues.append(f"{candidate}: expected {field} list")
             continue
-        payload, source, format_name = value, candidate.relative_to(root).as_posix(), kind
-        break
-    if payload is None:
-        issues.append(f"{trial}: no readable trajectory")
+        return value, candidate.relative_to(root).as_posix(), kind
+    issues.append(f"{trial}: no readable trajectory")
+    return None, None, None
+
+
+def _attempt_metadata(trial: Path, root: Path, result: dict, issues: list[str]) -> dict:
     verifier = result.get("verifier_result") or {}
     return {
         "trial": result.get("trial_name") or trial.name,
         "task_name": result.get("task_name"),
         "source_trial": trial.relative_to(root).as_posix(),
-        "source_trajectory": source,
-        "format": format_name,
+        "source_trajectory": None,
+        "format": None,
         "rewards": verifier.get("rewards") if isinstance(verifier, dict) else None,
         "agent_result": result.get("agent_result"),
         "exception_info": result.get("exception_info"),
         "started_at": result.get("started_at"),
         "finished_at": result.get("finished_at"),
-        "trajectory": payload,
+        "trajectory": None,
         "issues": issues,
-        "_config": config,
     }
 
 
@@ -112,7 +111,7 @@ def _write(path: Path, value: dict) -> None:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=".trajectory-", suffix=".tmp", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.write(json.dumps(value, ensure_ascii=False, indent=2))
             stream.write("\n")
         temporary.replace(path)
     finally:
@@ -153,9 +152,12 @@ def summarize_trajectories(output: str | Path) -> dict:
         for entry in manifest.read_bytes().split(b"\0"):
             if entry:
                 register(Path(os.fsdecode(entry)).name)
-    for trial in sorted(_trials(root)):
-        attempt = _attempt(trial, root)
-        config = attempt.pop("_config")
+    # Group only metadata. A batch can contain gigabytes of tool observations.
+    for trial, result, config, issues in _trials(root):
+        attempt = _attempt_metadata(trial, root, result, issues)
+        if not isinstance(config, dict):
+            issues.append(f"{trial}: invalid trial config")
+            config = {}
         relative = trial.relative_to(root).parts
         if len(relative) >= 2 and relative[0] == "tasks":
             task_name = relative[1]
@@ -178,16 +180,25 @@ def summarize_trajectories(output: str | Path) -> dict:
     for name, task in sorted(grouped.items()):
         if batch_tasks.is_dir():
             task["status"] = _read(batch_tasks / name / "status.json", task["issues"])
-        if not task["attempts"]:
+        attempts = task["attempts"]
+        if not attempts:
             task["issues"].append("No Harbor trial found for this task (not started or unavailable)")
-        available = sum(a["trajectory"] is not None for a in task["attempts"])
+        attempts.sort(key=lambda item: Path(item["source_trial"]))
+        for attempt in attempts:
+            trial = root / attempt["source_trial"]
+            attempt["trajectory"], attempt["source_trajectory"], attempt["format"] = _load_trajectory(
+                trial, root, attempt["issues"])
+        available = sum(a["trajectory"] is not None for a in attempts)
         filename = _filename(name)
         _write(destination / filename, task)
-        index["trial_count"] += len(task["attempts"])
+        index["trial_count"] += len(attempts)
         index["trajectory_count"] += available
-        index["tasks"].append({"task": name, "file": filename, "trials": len(task["attempts"]),
+        index["tasks"].append({"task": name, "file": filename, "trials": len(attempts),
                                "trajectories": available,
-                               "issue_count": len(task["issues"]) + sum(len(a["issues"]) for a in task["attempts"])})
+                               "issue_count": len(task["issues"]) + sum(len(a["issues"]) for a in attempts)})
+        # The grouping table retains metadata, never previous tasks' observations.
+        for attempt in attempts:
+            attempt["trajectory"] = None
     _write(destination / "index.json", index)
     return index
 

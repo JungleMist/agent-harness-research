@@ -125,3 +125,40 @@ def test_module_cli_supports_a_trial_directory_without_dataset_access(tmp_path):
     task = load_task(trial, index, "dataset/task")
     assert task["attempts"][0]["source_trial"] == "."
     assert task["attempts"][0]["source_trajectory"] == "agent/trajectory.json"
+
+
+def test_export_reads_metadata_once_and_releases_payloads_between_tasks(tmp_path, monkeypatch):
+    import weakref
+    from collections import Counter
+
+    from agent_research.common import trajectory
+
+    class Payload(dict):
+        pass
+
+    trials = [make_trial(tmp_path / name, task=task)
+              for name, task in [("a__1", "first"), ("b__1", "second"), ("c__1", "first")]]
+    for trial in trials:
+        put(trial / "config.json", {"task": {"name": "unused"}})
+    reads = Counter()
+    first_payloads = []
+    original = trajectory._read
+
+    def track(path, issues):
+        reads[path] += 1
+        value = original(path, issues)
+        if path.name == "trajectory.json":
+            if path.parent.parent == trials[1]:
+                assert len(first_payloads) == 2
+                assert all(ref() is None for ref in first_payloads)
+            else:
+                value = Payload(value)
+                first_payloads.append(weakref.ref(value))
+        return value
+
+    monkeypatch.setattr(trajectory, "_read", track)
+    index = summarize_trajectories(tmp_path)
+    for trial in trials:
+        for name in ("config.json", "result.json", "agent/trajectory.json"):
+            assert reads[trial / name] == 1
+    assert [a["trial"] for a in load_task(tmp_path, index, "first")["attempts"]] == ["a__1", "c__1"]
