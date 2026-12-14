@@ -12,6 +12,7 @@ build/
 results/**
 !results/.gitkeep
 .DS_Store
+/docs/milestone/~$*.pptx
 
 # Generated benchmark datasets.
 /datasets/

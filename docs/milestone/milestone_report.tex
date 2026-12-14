@@ -1,0 +1,211 @@
+\documentclass[a4paper,12pt]{article}
+
+% --- HKUST(GZ) AI Thrust Milestone Report Formatting Rules ---
+% 4-6 A4 pages total (incl. figures, tables, references), 12pt font,
+% single line spacing, 2.5 cm margins all round, no coversheet.
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{needspace}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+
+\hyphenation{SkillOpt SpreadsheetBench InstructExcel CodeBuddy}
+
+% --- Palette (aligned with Milestone Presentation) ---
+\definecolor{navy}{HTML}{0F2C3F}
+\definecolor{tealaccent}{HTML}{0E6B5B}
+\definecolor{slate}{HTML}{4B6577}
+\definecolor{crimson}{HTML}{9B2C2C}
+\definecolor{tint}{HTML}{EEF5F4}
+\definecolor{rulegray}{HTML}{D0DCE0}
+
+% --- True Single Spacing & Crisp Vertical Rhythm ---
+\linespread{1.0}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.8pt plus 0.8pt minus 0.4pt}
+\setlength{\textfloatsep}{6pt plus 1.5pt minus 1.5pt}
+\setlength{\floatsep}{5pt plus 1.5pt minus 1.5pt}
+\setlength{\intextsep}{5pt plus 1.5pt minus 1.5pt}
+
+\titleformat{\section}
+  {\large\bfseries\color{navy}}
+  {\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{6pt plus 1.5pt minus 1pt}{2pt plus 0.5pt}
+
+\titleformat{\subsection}
+  {\normalsize\bfseries\color{tealaccent}}
+  {\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{4.5pt plus 1pt minus 0.5pt}{1.5pt plus 0.5pt}
+
+\setlist[itemize,enumerate]{leftmargin=1.35em,itemsep=1pt,topsep=1.5pt,parsep=0pt}
+
+\captionsetup{font=normalsize,labelfont={bf,color=navy},skip=3pt}
+
+% --- Subtle Footer ---
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[C]{\normalsize\color{slate} Milestone Report --- Junhang Su (AI Thrust, HKUST(GZ)) \hfill Page \thepage\ of \pageref{LastPage}}
+
+\begin{document}
+\makeatletter
+\immediate\write\@auxout{\string\citation{compactauthors}}
+\makeatother
+{\Large\bfseries\color{navy}Agent Harness Optimization\par}
+{\large\bfseries\raggedright How Small Language Model Agents Benefit from\\ Non-Parametric Optimization on Office Tasks\par}
+\smallskip
+\textbf{Junhang Su (ID: 50012998)} \hfill Supervisor Prof.\ Xiaowen Chu\\
+AI Thrust, HKUST (Guangzhou) \hfill December 2026
+
+{\color{tealaccent}\hrule height 1pt}
+\medskip
+\textbf{\color{tealaccent}Summary.}
+Can a small language model solve more office tasks if we change only its instructions and tools? I built a workbench that compares each agent against its own baseline and records the files it delivers. Starting with an empty skill on 280 spreadsheet tasks, Qwen3.5-4B gained 11 strict passes after optimization and Qwen3.5-9B lost two. Neither change was statistically conclusive. In a separate 12-task InstructExcel pilot, revising weak instructions cut input tokens by 80.5\% and steps per task by 55.8\%. The two extra passes both involved text wrapping. The next experiments will test whether these savings persist on unseen workbooks while preserving accuracy.
+
+\section{Motivation and research questions}
+A spreadsheet agent can change the requested cell and still damage the workbook. For example, replacing a font to make a cell bold can also erase its typeface, size and colour. A user needs both the requested edit and the preservation of unrelated properties. An agent that meets both conditions in six steps also offers a practical advantage over one that repeatedly runs the same failing script.
+
+I study small language models with fewer than 30 billion parameters on verifiable office tasks. The \emph{harness} supplies the instructions, tools, conversation history and execution rules around a model. Non-parametric optimization changes these components while leaving model weights fixed. This lets us test a proposed improvement without retraining the model.
+
+\subsection{Why the starting point matters}
+On the SpreadsheetBench Verified 400 test split, I compared SkillOpt~\cite{yang2026skillopt} runs from an empty skill using a DeepSeek optimizer and one search seed (42). Qwen3.5-4B rose from 21.1\% to 25.0\% ($p=0.17$). Qwen3.5-9B fell from 34.6\% to 33.9\% ($p=0.90$). The larger model started higher and gained less in this run. One search per model cannot establish how gains scale with model size.
+
+The SkillOpt paper (Tables 1 and 5) reports 9.3\% to 23.9\% for 4B with GPT-5.5, a gain of 14.6 percentage points (pp). Our selected skill reached a similar score from a much higher baseline. The validation-selected version passed 70 of 280 tasks, with 32 wins and 21 losses against the baseline. Of our 59 baseline passes, 40 required more than one turn. The paper also allowed retries. Differences in decoding and software availability remain possible explanations for the baseline gap.
+
+\subsection{Research questions}
+\begin{enumerate}[label=\textbf{RQ\arabic*.},leftmargin=3.1em]
+\item How well does each model and harness perform before optimization?
+\item On unseen workbooks, can agents solve more tasks or preserve accuracy with fewer input tokens and execution steps?
+\item How do model, harness, starting instructions and search budget affect gains?
+\item Which changes correct execution errors, and which introduce regressions?
+\end{enumerate}
+\newpage
+\section{Literature review and research positioning}
+Four lines of research change what an agent can do without updating its weights. They differ in who designs the change, when the agent receives it and what evidence establishes that it helped.
+
+\subsection{Harness design changes what the model can observe}
+SWE-agent~\cite{yang2024sweagent} structures file inspection and editing through a purpose-built interface. OctoTools~\cite{lu2025octotools} describes tools through modular cards and separates planning from execution. Both approaches change the actions available to the agent or the feedback it receives. On a spreadsheet task, a viewer can expose the original font before an edit. Adding that viewer only to the optimized agent would make it difficult to attribute a gain to better instructions. I therefore keep tools fixed within each paired comparison and report scoring coverage separately.
+
+\subsection{Text optimization mixes search with delivery}
+TextGrad~\cite{yuksekgonul2025textgrad} uses written critiques to revise components of a pipeline. GEPA~\cite{agrawal2025gepa} uses execution traces to rewrite prompts and retains candidates that perform well on different examples. SkillOpt~\cite{yang2026skillopt} edits a single skill document and tests revisions against validation performance. ACE~\cite{zhang2025ace} maintains a structured playbook so that later updates can retain useful earlier guidance.
+
+These methods give the model different opportunities to act on advice. In our implementation GEPA can place a reminder in one of five prompt slots, including after an error. SkillOpt supplies a persistent system prefix. A reminder to copy the font may have more effect just before a style edit than at the start of a long interaction. Comparing the two implementations therefore measures search and delivery together. A controlled search comparison must match the representation, timing and evaluation budget.
+
+\subsection{Experience reuse depends on instruction use}
+Reflexion~\cite{shinn2023reflexion} carries verbal feedback across attempts. ExpeL~\cite{zhao2024expel} distils experience across tasks, while ReasoningBank~\cite{ouyang2025reasoningbank} retrieves strategies from successes and failures. Cross-task reuse could help when several workbooks require the same edit. It can also consume context or encourage a model to repeat advice that does not apply to the current workbook.
+
+Lin et al.~\cite{lin2026harnessbenefit} distinguish the ability to write useful guidance from the ability to benefit from it. An agent can miss a skill entirely or load it and then ignore it. I will compare the same learned skill across models and inspect whether the relevant instruction appeared before the action, whether the action followed it and whether the workbook passed.
+
+\subsection{Harness evolution broadens the search space}
+ADAS~\cite{hu2025adas}, Darwin G\"odel Machine~\cite{zhang2025dgm}, Hyperagents~\cite{zhang2026hyperagents} and Meta-Harness~\cite{lee2026metaharness} extend search to agent code or update procedures. This flexibility makes individual causes harder to identify. For a repeated failing command, a prompt reminder and a runtime limit can produce the same outcome through different mechanisms. I will test them separately.
+
+\subsection{What the workbook can establish}
+SpreadsheetBench~\cite{ma2024spreadsheetbench} and InstructExcel~\cite{payan2023instructexcel} allow inspection of the delivered file. A correct displayed value can hide a lost formula, and a correct target edit can hide damage to adjacent properties. The study links execution traces to these file-level checks and measures the cost of producing each outcome.
+\newpage
+\section{Experimental design and progress}
+\subsection{Paired comparisons and the workbench}
+A cell combines a task model and a base harness. For each intervention I compare the updated agent with its own initial version on the same task IDs, holding tools, verifier and execution budgets fixed. For each task I subtract the baseline score from the updated score and average the paired differences. I report changes in proportions in percentage points. When both scores are required, I report pairing coverage where available so that missing results remain visible.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Workbench layer} & \textbf{Role in each comparison}\\
+\midrule
+Configuration & Record model, prompts, task split and budgets before launch.\\
+Harness & Run Mini-SWE, Micro, SWE-agent or CodeBuddy with shared context management and timeout policies.\\
+Execution & Harbor 0.25.0 runs tools in isolated Docker containers. The host records actions, observations and token use.\\
+Verification & Check delivered files and link scores to task IDs, configuration snapshots and ATIF execution traces.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The shared adapters let me vary one component while keeping the rest of the agent fixed. Both arms of current model comparisons manage context. A historical plain Mini-SWE run predates this rule and serves only as a diagnostic. A request that exceeds the context window requires configuration repair and a rerun.
+
+\subsection{Scoring and uncertainty}
+A strict pass requires all task checks to succeed. For SpreadsheetBench-2 and single-edit InstructExcel tasks, modification accuracy measures requested edits and regression accuracy measures preservation of checked non-target content. Average accuracy is the mean of these two scores. I also track input tokens, execution steps and the fraction of tasks receiving a score. SpreadsheetBench v1 and formula audits use their own scoring rules.
+
+For binary outcomes, the exact two-sided McNemar test compares discordant wins and losses. Its usual interpretation assumes independent task pairs. When tasks share a workbook, I also resample whole workbooks in the pilot. Neither calculation measures variation across independent searches.
+
+\subsection{Stage I. Harness choice and scoring coverage (RQ1)}
+On 50 WorkBuddy-Bench Office tasks with Qwen3.5-9B, plain Mini-SWE averaged 0.249 reward with 22 tasks scored. Mini-SWE with context management averaged 0.246 with 47 scored. CodeBuddy Code averaged 0.458 with 49 scored. Counting errors as zero, 18 tasks scored at least 0.6 on one harness and at most 0.1 on another. Nearly equal means for the two Mini-SWE runs concealed a 25-task coverage gap.
+
+\subsection{Stage II. Online coaching (RQ2)}
+On 297 SpreadsheetBench-2 tasks, DeepSeek-V4.1-Flash extracted lessons from each batch and proposed guidance for the next. The control kept its instructions fixed. Average accuracy changed by $+3.32$ pp for 4B (263 pairs, 95\% CI $[-0.46,6.99]$) and $+1.25$ pp for 9B (281 pairs, $[-2.49,4.99]$). Both intervals include zero. Strict passes stayed at one for 4B and rose from zero to two for 9B.
+\newpage
+\section{Optimization results}
+\subsection{Stage III. Standalone reproductions (RQ3)}
+With a 9B optimizer, SkillOpt changed strict accuracy on 280 held-out SpreadsheetBench tasks from 16.79\% to 15.71\% for 4B ($p=0.780$) and 25.71\% to 31.07\% for 9B ($p=0.086$). GEPA improved 4B from 33.33\% to 51.11\% and 9B from 31.11\% to 44.44\% on 45 AIME validation questions. Six of the eight net gains for 4B involved leading zeros. Selection used that same validation set, so these gains do not establish transfer to office tasks.
+
+\textbf{Separate DeepSeek experiments.} The table compares SkillOpt starting conditions on the same 280 test tasks. Each row uses its own baseline and validation-selected skill. The provided skill contained 1,594 characters. The runs differed in execution settings, including time limits, so the rows cannot isolate the effect of changing the starting text.
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+\textbf{Initial skill} & \textbf{Qwen3.5} & \textbf{Strict accuracy} & \textbf{Net passes} & \textbf{Exact $p$}\\
+\midrule
+Empty & 4B & $21.1\%\to25.0\%$ & $+11$ & 0.17\\
+Empty & 9B & $34.6\%\to33.9\%$ & $-2$ & 0.90\\
+Provided & 4B & $17.50\%\to24.64\%$ & $+20$ & 0.0105\\
+Provided & 9B & $28.21\%\to37.50\%$ & $+26$ & 0.0019\\
+\bottomrule
+\end{tabular*}
+\end{center}
+With the provided skill, 4B improved from 49 to 69 passes and 9B from 79 to 105. For these runs, the difference in gains (9B minus 4B) was $+2.14$ pp. Its approximate 95\% interval, $[-4.65,8.94]$ pp, assumes independent items and excludes search variability. A separate DeepSeek GEPA run raised AIME validation accuracy from 35.56\% to 46.67\% for 4B and 31.11\% to 42.22\% for 9B (five extra passes each, $p=0.267$).
+
+\subsection{Stage IV. Integrated InstructExcel pilot (RQ2 and RQ3)}
+Qwen3.5-4B executed tasks with a 50-step limit. DeepSeek-V4.1-Flash-1017 optimized instructions with seed 42 and a cap of 128 evaluations per condition. The previously inspected panel contains 12 tasks from four workbook clusters. One cluster accounts for nine tasks.
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+\textbf{Strict passes out of 12} & \textbf{Initial} & \textbf{Halfway} & \textbf{Full} & \textbf{Net}\\
+\midrule
+SkillOpt strong & 6 & 7 & 6 & 0\\
+SkillOpt weak & 3 & 5 & 5 & $+2$\\
+GEPA strong & 5 & 3 & 2 & $-3$\\
+\bottomrule
+\end{tabular*}
+\end{center}
+SkillOpt rejected all six standard proposals and stayed at five passes. The halfway gain for strong SkillOpt had a cluster interval of $[0,75]$ pp and disappeared by the final checkpoint. Weak SkillOpt gained two text-wrapping tasks and lost none ($+16.7$ pp, workbook bootstrap 95\% CI $[0,21.4]$ pp, task-level $p=0.50$). Four clusters and a single search leave substantial uncertainty.
+
+\textbf{Execution cost.} Weak SkillOpt reduced total test input tokens from 676,110 to 131,781 ($-80.5\%$) and mean steps per task from 12.83 to 5.67 ($-55.8\%$). These figures exclude optimization. The weak and strong SkillOpt searches each used 68 evaluations, compared with 52 for standard SkillOpt. GEPA weak used 62 and reused one score across checkpoints, so it provides no independent evidence of stability.
+\newpage
+\section{What changed in the files and traces (RQ4)}
+\textbf{Formula caching.} In the provided-skill runs, the first mismatch involved an uncached formula on 50 baseline and 25 updated tasks for 4B, and 72 and 31 for 9B. Among cell-edit tasks that switched from failure to success, 7 of 30 for 4B and 16 of 31 for 9B replaced an uncached formula with a constant at that position. In task 41969 the verifier read no cached value for a COUNTBLANK formula in A6 but accepted a stored zero. Recalculation is needed to determine whether the earlier formula was correct.
+
+\textbf{Style preservation.} All three pilot bolding tasks failed. Assigning a new font erased other properties in the same cells. In a separate 9B development study a checker correctly classified four drafts. All three failed drafts still failed after one repair attempt. Two scripts raised exceptions and one response failed the format check. A constrained repair that copies the original font and changes one property is the next test.
+
+\textbf{Repeated actions.} On task \texttt{ie-04478}, the standard SkillOpt agent repeated a failing script 48 times and saved no file within 50 steps. The revised weak agent recovered from an initial error, enabled text wrapping and passed in six steps. This comparison motivates a direct test of recovery instructions against a runtime limit on repeated actions.
+
+\textbf{Tool delivery.} On a separate 56-task InstructExcel panel, two Featherless 27B endpoints could return tool requests as plain text. With both thinking and history preservation explicitly disabled, CodeBuddy delivered all 56 files per model. Strict passes rose from zero to 23 for Qwen3.5-27B and from zero to 43 for Qwen3.8-27B. These results diagnose a provider configuration problem and are excluded from estimates of skill benefit.
+
+\section{Workplan and risk management}
+\textbf{December 2026 to January 2027.} Group workbooks by source and file hash before splitting. Require zero overlap with development and earlier inspected panels. Start with 4B and 9B on Mini-SWE. Use at least three search seeds per core condition, a 128-evaluation cap and matched delivery slots for GEPA and SkillOpt. Compare each revision with its own initial text. Record search and execution costs separately.
+
+\textbf{February to March.} Test cross-model skill transfer, then expand to SWE-agent, CodeBuddy, Micro and qualified Gemma 4 E4B. Report paired passes, coverage, tokens and steps by seed with workbook-level intervals. Claim an accuracy gain only if its 95\% interval excludes zero in the positive direction. Require a predeclared accuracy tolerance before claiming equivalent performance at lower cost.
+
+\textbf{Thesis and defense.} Prepare a first draft before Spring Week 7, freeze result tables by late March and revise with supervisor feedback in April. Submit the thesis by May 12 and present the poster and oral defense on May 13--19, 2027.
+
+\subsection{Risks and fallback decisions}
+Likelihood and impact are assessed separately. \textbf{Overlap} (medium/high) requires replacing any shared cluster. Use synthetic fixtures only to diagnose mechanisms. \textbf{Scoring bias} (high/high) requires separate recalculated and formula-preserving scores when caching changes a verdict. \textbf{Compute limits} (high/medium) trigger cuts to optional models and secondary harnesses before reducing core repetitions. For \textbf{provider drift} (medium/high), stop on missing tool calls or context errors, correct the configuration and rerun affected pairs with a common local backend.
+\newpage
+\subsection{Individual contribution and reproducibility}
+I designed the comparisons, built the Harbor adapters, integrated RSI, GEPA and SkillOpt, and analysed the traces and workbooks. The workbench uses mini-SWE-agent 2.4.6 and SWE-agent 1.1.0. Configuration snapshots, task IDs, traces and verifier outputs link each comparison to its evidence. The December 11 repair study, December 12 workbook audit and December 13 baseline and provider checks are documented separately in the experiment records and summarized in presentation backups B11--B14.
+
+\textbf{AI assistance.} OpenAI Codex and Gemini/Antigravity assisted with coding, typesetting and log checks. Codex also helped revise the text, compare results with the slides and prepare backup slides. I remain responsible for checking claims against the source records.
+\setlength{\bibsep}{0pt}
+\bibliographystyle{IEEEtranN}
+\bibliography{references}
+\end{document}
