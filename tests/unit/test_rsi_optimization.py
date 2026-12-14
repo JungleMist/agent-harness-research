@@ -89,7 +89,7 @@ def fake_batch(task_root, destination, names, *, smoke=True, reward=lambda name:
 
 
 def test_records_from_run_maps_harbor_outcomes(tmp_path):
-    names = sorted(path.name for path in DATASET.iterdir())[:3]
+    names = sorted(path.name for path in DATASET.iterdir() if (path / "task.toml").is_file())[:3]
     timeout = {"status": "completed", "model_failure": "AgentTimeoutError", "trial": f"{names[2]}__x",
                "rewards": {"reward": 0}}
     fake_batch(DATASET, tmp_path / "run", names, reward=lambda n: 1 if n == names[0] else None,
@@ -120,7 +120,7 @@ def state_file(tmp_path, *, smoke=False):
 
 
 def test_apply_state_routes_and_renders_literally(tmp_path):
-    task = DATASET / sorted(path.name for path in DATASET.iterdir())[0]
+    task = DATASET / sorted(path.name for path in DATASET.iterdir() if (path / "task.toml").is_file())[0]
     config = {"agent": {"system_template": "Base."}, "prompts": {"system_template": "Base."}}
     record = apply_state(config, task, state_file(tmp_path), smoke=False)
     rendered = Template(config["agent"]["system_template"]).render()

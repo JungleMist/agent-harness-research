@@ -139,7 +139,7 @@ export SSB_OUTPUT SSB_MODEL
 
 run_one() {
   local task="$1" name out rc=0 status_rc=0
-  name="$(basename "$task")"
+  name="${task##*/}"
   out="$SSB_OUTPUT/tasks/$name"
   if ! mkdir -p "$out"; then
     echo "Cannot create output for $name; continuing" >&2
@@ -156,7 +156,9 @@ run_one() {
     --steps "$SSB_STEPS" --wall-time "$SSB_WALL" \
     --command-timeout "$SSB_TIMEOUT" "${config_args[@]}" \
     >"$out/run.log" 2>&1 || rc=$?
-  "$SSB_PYTHON" - "$out" "$rc" <<'PY' || status_rc=$?
+  # Bash 3.2 misparses a trailing || when re-importing an exported heredoc.
+  # Workers run with set +e, so capture the status immediately after the body.
+  "$SSB_PYTHON" - "$out" "$rc" <<'PY'
 import json,math,sys
 from pathlib import Path
 root=Path(sys.argv[1]);files=list(root.glob('jobs/*/*/result.json'))
@@ -198,6 +200,7 @@ temporary.write_text(json.dumps(record,indent=2)+'\n')
 temporary.replace(root/'status.json')
 print(root.name,record['status'])
 PY
+  status_rc=$?
   if (( status_rc != 0 )); then
     echo "Could not classify $name (exit $status_rc); summary will record an error" >&2
   fi
