@@ -27,18 +27,35 @@ from agent_research.optimizations.self_improvement.transport import client_facto
 
 class Evolution:
     """One configured RSI strategy. LLM settings and endpoint capabilities are checked here,
-    before any subject task is dispatched."""
+    before any subject task is dispatched.
 
-    def __init__(self, protocol, adapter, *, smoke, resume=False):
+    ``rsi_model`` optionally supplies the observer and coach model as its own composed profile
+    (``load_adapter(agent_config, model_config=...)``). Without it the subject's own model observes
+    and coaches; with it the external model does. Either way the corpus is only this cell's own
+    trajectories.
+    """
+
+    def __init__(self, protocol, adapter, *, smoke, resume=False, rsi_model=None):
         self.adapter, self.smoke, self.resume = adapter, smoke, resume
         self.online = protocol["mechanism"] == "online"
-        self.llm = llm_config(adapter, smoke=smoke)
-        connect = scripted_factory if smoke else client_factory(adapter)
+        self.rsi_model, self.external = rsi_model, rsi_model is not None
+        rsi = adapter if rsi_model is None else rsi_model
+        self.llm = llm_config(rsi, smoke=smoke)
+        connect = scripted_factory if smoke else client_factory(rsi)
         self.l1 = L1(self.llm, protocol["observer"], connect, probe=not smoke)
         self.l2 = None
         if protocol["strategy"] == "l1_l2":
-            runner = ScriptedCoachRunner() if smoke else HarborCoachRunner(adapter.config["model"])
+            runner = ScriptedCoachRunner() if smoke else HarborCoachRunner(rsi.config["model"])
             self.l2 = L2(self.llm, protocol["coach"], runner, connect, probe=not smoke)
+
+    @property
+    def provenance(self):
+        """RSI model identity for the run protocol; the API key is never serialized."""
+        source = self.adapter if self.rsi_model is None else self.rsi_model
+        return {**self.llm.identity(), "external_rsi_model": self.external,
+                "model_config": source.config_sources["model"],
+                "max_input_tokens": self.llm.max_input_tokens, "max_output_tokens": self.llm.max_output_tokens,
+                "request": source.resolve_request_config()}
 
     async def __call__(self, run, task_root, ids, destination, round_number, previous=None):
         """Return the state file for the next subject runs (``previous`` when the update failed)."""
@@ -61,7 +78,8 @@ class Evolution:
                 batch, records = records_from_run(run, task_root, ids, smoke=self.smoke,
                                                   id_prefix=f"r{round_number}:")
                 if not self.smoke:
-                    validate_observer_subject(batch, self.adapter, self.llm, destination)
+                    validate_observer_subject(batch, self.adapter, self.llm, destination,
+                                              external=self.external)
                 l1 = await asyncio.to_thread(self.l1.learn, records, l1_dir, prior=prior,
                                              resume=self.resume, metadata=metadata)
         except LLMFailure as error:
@@ -80,11 +98,12 @@ class Evolution:
         return final
 
 
-async def run_offline(dataset, output, config, *, dispatch, evolve, smoke, splits, split_method):
+async def run_offline(dataset, output, config, *, dispatch, evolve, smoke, splits, split_method, rsi_model=None):
     output.mkdir(parents=True, exist_ok=False)
     record = {key: sorted(ids) for key, ids in splits.items()}
     record.update(engineering_smoke=smoke, k=config["rounds"], status="running", split_method=split_method,
-                  experiment_config=config, stages={}, effects={})
+                  experiment_config=config, stages={}, effects={},
+                  **({"rsi_model": rsi_model} if rsi_model is not None else {}))
     protocol = output / "run_protocol.json"
     write_json(protocol, record)
 
@@ -230,13 +249,18 @@ def completed_stream(batch, stream, names):
     return result
 
 
-def resume_record(output, config, *, smoke):
+def resume_record(output, config, *, smoke, rsi_model=None):
     """Read-only preflight, usable to audit an interruption without running models."""
     record = read_json(output / "run_protocol.json")
     original = record["experiment_config"]
     if (record["mechanism"] != "online" or record["engineering_smoke"] is not smoke
             or any(original.get(key) != config.get(key) for key in ("mechanism", "strategy", "online", "shuffle_seed"))):
         raise ValueError("Resume must preserve mechanism, strategy, batch schedule, shuffle seed and smoke mode")
+
+    def identity(model):
+        return None if model is None else {key: model[key] for key in ("model", "endpoint_sha256")}
+    if identity(record.get("rsi_model")) != identity(rsi_model):
+        raise ValueError("Resume must preserve the RSI model")
     plan = record["batch_plan"]
     if [name for names in plan for name in names] != record["task_order"]:
         raise ValueError("Invalid saved online batch plan")
@@ -257,10 +281,10 @@ def resume_record(output, config, *, smoke):
 
 
 async def run_online(dataset, output, config, *, dispatch, evolve, compare=paired_delta, smoke,
-                     environment_config, resume=False):
+                     environment_config, resume=False, rsi_model=None):
     protocol = output / "run_protocol.json"
     if resume:
-        record = resume_record(output, config, smoke=smoke)
+        record = resume_record(output, config, smoke=smoke, rsi_model=rsi_model)
         if record["status"] == "completed":
             return
         # Preserve the original protocol and record the intervention change explicitly.
@@ -285,7 +309,7 @@ async def run_online(dataset, output, config, *, dispatch, evolve, compare=paire
         record = {"mechanism": "online", "strategy": config["strategy"], "engineering_smoke": smoke,
                   "experiment_config": config, "status": "running", "task_order": order,
                   "batch_plan": batches, "source_dataset": str(dataset), "excluded_from_pairing": [],
-                  "batches": []}
+                  "batches": [], **({"rsi_model": rsi_model} if rsi_model is not None else {})}
     write_json(protocol, record)
     state = None
     cumulative = 0

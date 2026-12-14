@@ -1114,3 +1114,52 @@ L1/L2 方法移到 `src/rsi/`，与 `agent_research` 并列，不导入 `agent_r
 两个实验入口可直接选用 [GEPA 配置](configs/experiments/gepa_v1_codebuddy.yaml) 和 [SkillOpt 配置](configs/experiments/skillopt_v1_codebuddy.yaml)。两者保留 CodeBuddy Code 2.109.3 的原生并行工具语义、`context_management` 和 `ssb-tools`。GEPA 的 A、B 两组仅改变状态提醒时机。SkillOpt 的默认技能位置为 system。两个方法分别用各自的初始候选作为对照。
 
 运行命令、候选部署、上下文预算和 Docker 验证见 [CodeBuddy 实验说明](docs/baselines/codebuddy.md#gepa-和-skillopt)。实验入口的 `--smoke` 使用合成评分。另有使用真实 CLI、Harbor、Docker 和 verifier 的脚本响应测试，覆盖单题、批量快照与轨迹回读。
+
+## 2026-12-12：外部大模型教练的 RSI 与 DeepSeek thinking 开关
+
+RSI 默认仍是被试**自我教练**（观察者与教练沿用被试模型）。本次新增把 L1 观察者和 L2 教练交给**外部模型**的入口，用于研究“固定强教练能把这些被试提升多少”（[设计文档](docs/architecture/rsi_self_improvement.md#external-observer-and-coach-model-2026-12-12)）：
+
+- **入口**：`scripts/run_rsi_experiment.py --rsi-model-config MODEL_YAML`。该档案与同一 agent 配置组合，RSI 的采样、请求策略和 token 上限都取自它；L1/L2 设置在派发任何被试任务之前校验。
+- **不变的边界**：语料白名单不变，证据只来自本 cell 自己的 RSI 流轨迹；`validate_observer_subject(external=True)` 改为核对来源批次与被试模型一致，并把观察者与被试模型一并写入 `observer_provenance.json`。教练沙箱沿用固定 harness 与提示词（仪器恒定），密钥只经 `AGENT_RESEARCH_L2_COACH_KEY` 传给子进程。
+- **溯源**：`run_protocol.json` 记录 `rsi_model`（模型名、端点哈希、档案哈希、请求策略，不含密钥）；`--resume` 拒绝更换 RSI 模型；没有该字段的记录是自我教练运行。新增 `--wall-time`，与 `--steps` 并列显式固定被试时间预算。
+- **构念变化**：这类 cell 度量的不再是自教练能力，而是外部经验被接受的程度；RSI 模型属于仪器，相互比较的 cell 之间必须固定。
+- **`model.thinking_style`**：`chat_template_kwargs`（默认，vLLM）或 `deepseek`（`thinking: {"type": "enabled" | "disabled"}`）。DeepSeek API 忽略 `chat_template_kwargs`、默认开启推理、且 `max_tokens` 包含推理 token；因此评审与回退请求的 `thinking=False` 必须走 `deepseek` 风格，推理预算用 `mode: total_only`。所有调用 `resolve_thinking_config` 的路径都生效，含 RSI 的 `TransportClient` 与教练的 `coach_model.yaml`。
+- **协议与档案**：`configs/experiments/rsi_v4_external_coach.yaml`（在线、`batch_size: 10`、`l1_l2`、thinking 开、L1 `self_consistency.n: 3`、L2 `best_of_n: 3`）与 `configs/models/remote_deepseek_flash_rsi.yaml`。三项预算在真实 SpreadsheetBench 轨迹上校准后定稿：观察者 `context_tokens` 8000→24000（选择 judge 要看全部证据加全部候选包，8000 在该端点分词下溢出，会让每个有争议的轮次退化为 `failed_retained_previous`）；两层推理额度 2048→4096（默认 effort 下实测推理约 1,800 token）；教练 `steps` 8→16（8 步时三个校准候选有一个没写出候选、另一个在最后一步才写）。
+- **分析**：`scripts/analyze_rsi_online.py --run DIR [--run DIR ...] [--output FILE.md]` 只读运行目录：同题配对效应（按题与按工作簿族的 bootstrap 区间）、第 1 批同配置噪声估计、按已进化轮数的剂量–响应、结果类别与失败模式、RSI 轨迹与外部模型 token 账本。二值 `reward` 仍是主指标，同时报告 `modification_accuracy`、`regression_accuracy` 及其逐题均值，供二值贴地的 cell 使用。
+
+```bash
+.venv/bin/python scripts/run_rsi_experiment.py \
+  --dataset datasets/spreadsheetbench-v2 \
+  --agent-config configs/agents/mini_swe_v2.yaml \
+  --model-config configs/models/local_qwen35-4b-8000-safe.yaml \
+  --experiment-config configs/experiments/rsi_v4_external_coach.yaml \
+  --rsi-model-config configs/models/remote_deepseek_flash_rsi.yaml \
+  --workers 10 --steps 50 --wall-time 1500 \
+  --output results/rsi-external-coach-qwen4b
+```
+
+### 2026-12-12 · 外部教练 RSI 的 thinking 关闭变体
+
+按实验要求，RSI 的 DeepSeek 模型关闭 thinking、L1 不做 self-consistency，其余协议保持不变：
+`configs/experiments/rsi_v5_external_coach_nothink.yaml`（相对 `rsi_v4_external_coach.yaml` 仅
+`observer.thinking` / `coach.thinking` 置 false 并移除 `observer.self_consistency`；`coach.best_of_n` 保留
+但在 thinking 关闭时只运行一个候选）。关闭 thinking 后推理 token 为 0（真实校准：L1 九次调用 7.2 秒、
+L2 单候选 28 秒），输出上限退化为答案额度（观察 512 / 综合 2048 / 教练 2048）。该条件与 thinking 开、
+n=3 的运行不可混同比较。运行目录 `results/rsi-external-coach-nothink-20261212/`。
+
+### 2026-12-13 · 外部教练在线 RSI 结果（thinking 关闭变体）
+
+两 cell 完成 30/30 批（SpreadsheetBench-2 297 题，在线 batch=10，4B@8000 与 9B@8001 各并发 10）：
+
+- 二值 reward 无效应：4B 两流各 1 次通过（不一致对 1:1，p=1.0）；9B control 0、RSI 2（p=0.5）。
+- 连续均值（第 2 批起同题配对）：4B **+3.32pp**（95% CI [−0.46, +6.99]，263 对）、9B **+1.25pp**（[−2.49, +4.99]，281 对），均跨 0；按题与按工作簿族重采样一致。
+- 机制：两模型多数失败是“从未产出输出工作簿”（4B 64%、9B 58%），学到的 guidance 未实质降低无输出率（约 1–2pp）；4B 在成功进化 1–5 次剂量上出现 +10.97pp（[+3.93, +18.28]）后消失，剂量与批次顺序混杂。
+- RSI 轨迹：每 cell 29 轮进化；L1 成功 26/29 与 27/29（失败均为 category 路由不符并保留上一状态），L2 接受 22/26 与 21/27（其余被宿主校验器拒绝）；最终各 6 lesson + 2 区块；观察者 schema 合规率约 91%。
+- 成本：DeepSeek 全流程约 ¥9.41；RSI 输入约 850 万 token、输出约 28 万。
+- 报告：[docs/analysis/rsi-external-coach-20261212.md](docs/analysis/rsi-external-coach-20261212.md)；机器产物在 `results/rsi-external-coach-nothink-20261212/`。
+
+条件分析补充（两流都产出工作簿的配对任务）：4B 回归准确率 **+5.23pp**（按工作簿族 95% CI [+0.29, +11.79]，按题 [0.00, +12.14]，符号检验 p=0.44）——RSI 的有限质量效应主要体现在“少破坏原有单元格”；修改准确率 +2.13pp、9B 修改 +5.03pp / 回归 +1.88pp 均不显著。产出差异（仅 RSI/仅 control 产出）4B 47/36（p=0.27）、9B 42/38（p=0.74）。
+
+交付率显著性补充：总体无显著差异（4B 30.6%→34.5%，Δ +3.87pp，p=0.27；9B 42.1%→43.5%，Δ +1.41pp，p=0.74）；4B 在成功进化 1–5 次剂量上交付率 +12.86pp（[0.00, +25.71]，p=0.093），与同剂量的准确率增益一致。报告第 3 节同时给出全配对、两流都交付、交付率三种口径。
+
+工具报错分析（报告 §5.4）：工具报错轨迹提取已用于 L1 学习（4B 29 轮共提取 2,379 条、9B 1,401 条；4B 90/146、9B 101/158 条 lesson 引用工具错误证据）。但配对检验**没有显著证据表明 RSI 改善工具报错处理**：按调用数归一后错误率 4B −0.85/100 次（n.s.）、9B −0.10（n.s.）；修复端点方向一致偏向 RSI（格式错误恢复 +5.9pp/+7.4pp、执行错误恢复 +2.5pp/+1.6pp、重复签名率 −2.5pp/−2.2pp）但全部区间跨 0。4B 任务级错误发生率 +7.0pp（p=0.027）是暴露效应（调用更多），不是指导变差。

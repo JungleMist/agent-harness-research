@@ -16,7 +16,9 @@ REQUEST_DEFAULTS = {"retries": 20, "min_wait": 10.0, "max_wait": 120.0}
 SAMPLING_DEFAULTS = {"temperature": 0, "top_p": 1}
 MODEL_FIELDS = {"seed", "name", "base_url", "api_key", "cost_tracking", "request_timeout", "retry",
                 "max_input_tokens", "max_output_tokens", "temperature", "top_p", "top_k",
-                "thinking", "enable_thinking", "thinking_token_budget", "resolved"}
+                "thinking", "enable_thinking", "thinking_token_budget", "thinking_style", "resolved"}
+# Request parameter that switches reasoning: vLLM chat-template kwargs, or DeepSeek's thinking object.
+THINKING_STYLES = ("chat_template_kwargs", "deepseek")
 API_ONLY_KEYS = {"extra", "message_type", "tags", "is_demo"}
 
 
@@ -29,7 +31,7 @@ def load_project_env(root, loader) -> None:
 def resolve_model_config(settings, model_name=None) -> dict:
     settings = settings or {}
     if not isinstance(settings, dict) or set(settings) - MODEL_FIELDS:
-        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p/top_k/thinking/enable_thinking")
+        raise ValueError("model accepts name/base_url/api_key/cost_tracking/request_timeout/retry/max_input_tokens/max_output_tokens/temperature/top_p/top_k/thinking/enable_thinking/thinking_style")
     resolved_snapshot = settings.get("resolved", False)
     if type(resolved_snapshot) is not bool:
         raise ValueError("model.resolved must be a boolean")
@@ -51,7 +53,7 @@ def resolve_model_config(settings, model_name=None) -> dict:
                 "api_key": value("api_key", "OPENAI_API_KEY")}
     if not resolved["name"]:
         raise ValueError("Set model.name in the model config, --model, or AGENT_MODEL")
-    if "enable_thinking" in settings or "thinking_token_budget" in settings:
+    if {"enable_thinking", "thinking_token_budget", "thinking_style"} & set(settings):
         resolve_thinking_config(settings)
     thinking = settings.get("thinking")
     if thinking is not None and not isinstance(thinking, bool):
@@ -88,23 +90,38 @@ def resolve_thinking_config(settings=None) -> dict:
     nothing: the endpoint's chat-template default applies. ``False`` explicitly
     disables reasoning for OpenAI-compatible endpoints (vLLM
     ``chat_template_kwargs.enable_thinking``).
+
+    ``model.thinking_style`` selects the request parameter. The default
+    ``chat_template_kwargs`` is the vLLM convention above. ``deepseek`` sends the
+    endpoint's native ``thinking: {"type": "enabled" | "disabled"}`` object instead,
+    which is the only switch that endpoint honors; it has no native
+    ``thinking_token_budget``, so reasoning limits use the total output cap.
     """
     settings = settings or {}
+    style = settings.get("thinking_style", "chat_template_kwargs")
+    if style not in THINKING_STYLES:
+        raise ValueError(f"model.thinking_style must be one of {', '.join(THINKING_STYLES)}")
+    deepseek = style == "deepseek"
     if "thinking_token_budget" in settings:
         budget = settings["thinking_token_budget"]
         if type(budget) is not int or budget < 1 or settings.get("enable_thinking") is not True:
             raise ValueError("thinking_token_budget requires explicit enable_thinking=true and a positive integer")
+        if deepseek:
+            raise ValueError("model.thinking_style deepseek has no native thinking_token_budget; use a total output cap")
     if "enable_thinking" in settings:
         value = settings["enable_thinking"]
         if type(value) is not bool or settings.get("thinking") is not None:
             raise ValueError("Use a boolean model.enable_thinking without model.thinking")
+        if deepseek:
+            return {"extra_body": {"thinking": {"type": "enabled" if value else "disabled"}}}
         body = {"chat_template_kwargs": {"enable_thinking": value}}
         if "thinking_token_budget" in settings:
             body["thinking_token_budget"] = settings["thinking_token_budget"]
         return {"extra_body": body}
     thinking = settings.get("thinking", True)
     if thinking is False:
-        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+        off = {"thinking": {"type": "disabled"}} if deepseek else {"chat_template_kwargs": {"enable_thinking": False}}
+        return {"extra_body": off}
     if thinking is not True and thinking is not None:
         raise ValueError("model.thinking must be a boolean or null")
     return {}

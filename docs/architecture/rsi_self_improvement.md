@@ -438,3 +438,57 @@ timed_out、interrupt_type、role 写入 `ObservationResult.extra`，并补 `sou
 （evidence.json、observations.json、可选 l1_candidates/ 与 l1_decision.json、lessons.json）、`l2/`
 （coach_evidence.json、coach_plan.json、candidates/NNN/attempt_NNN/、judge.json、l2_decision.json、state.json）、
 `state.json` 和 `evolution_status.json`。2026-11-24 之前的 RSI 输出目录只能只读分析，不能再 `--resume`。
+
+## External observer and coach model (2026-12-12)
+
+The default is unchanged and remains the self-coach design (§3.1, D4): L1 and L2 use the subject's own model
+profile. `scripts/run_rsi_experiment.py --rsi-model-config MODEL_YAML` hands both layers to an external model.
+The profile is composed with the same agent config (`load_adapter(agent_config, model_config=rsi_model_config, ...)`),
+so sampling, request policy and token limits come from it, and both are validated before any subject task runs.
+
+- **Construct.** Such a cell no longer measures the subject's self-coaching ability. It measures how much a fixed
+  external coach improves the subject — the acceptance of external lessons (§9, item 11). The RSI model is part of
+  the instrument and must stay fixed across the cells that are compared with each other.
+- **Corpus whitelist is unchanged.** Evidence still comes only from this cell's own RSI-stream trajectories.
+  `validate_observer_subject(..., external=True)` therefore checks the source batch against the configured subject
+  model instead of the observer model and records both in `observer_provenance.json`.
+- **Coach sandbox.** The coach keeps its fixed harness and prompt (the instrument) and takes the external profile
+  (`HarborCoachRunner(rsi_model.config["model"])`); its key reaches the child only through
+  `AGENT_RESEARCH_L2_COACH_KEY`.
+- **Provenance.** `run_protocol.json` records `rsi_model`: model name, endpoint hash, source profile hash and
+  request policy, never the key. `--resume` refuses a different RSI model. A record without `rsi_model` is a
+  self-coached run.
+- **Subject budgets.** `--wall-time` was added next to `--steps`, so a subject's time budget is explicit on the
+  command line and lands in each batch's `batch_config.json`.
+
+### DeepSeek thinking style
+
+`model.thinking_style` selects the request parameter that switches reasoning: `chat_template_kwargs` (default;
+vLLM) or `deepseek` (`thinking: {"type": "enabled" | "disabled"}`). DeepSeek's API ignores
+`chat_template_kwargs`, thinks by default and counts reasoning tokens inside `max_tokens`. The `deepseek` style is
+therefore required wherever a request sends `thinking=False` (the L1/L2 selection judges and the length fallback),
+and reasoning budgets on that endpoint must use `mode: total_only` (it advertises no `thinking_token_budget`).
+Every path that applies `resolve_thinking_config` honors the field, including the RSI `TransportClient` and the
+coach's generated `coach_model.yaml` through `run_harbor_task.py`.
+
+### Protocol `rsi_v4_external_coach.yaml`
+
+Online, `batch_size: 10`, `strategy: l1_l2`, thinking on, L1 `self_consistency.n: 3`, L2 `best_of_n: 3`. It is
+paired with `configs/models/remote_deepseek_flash_rsi.yaml`. Three budgets were calibrated on real SpreadsheetBench
+trajectories before the first run:
+
+- `observer.context_tokens: 24000`. The selection judge sees every evidence item plus all candidate packs; the
+  8,000 inherited from `rsi_v3` overflowed there with this endpoint's tokenizer, which would have turned every
+  contested round into `failed_retained_previous`.
+- A 4,096-token thinking allowance per layer. Reasoning reached about 1,800 tokens at the endpoint's default effort
+  under a 2,048 allowance.
+- `coach.steps: 16`. Under 8 steps one of three calibration candidates ran out before writing its candidate and
+  another wrote on its last step.
+
+`rsi_v5_external_coach_nothink.yaml` is the thinking-off variant used for the 2026-12-12/13 study: observer and coach thinking are false and `observer.self_consistency` is absent (one observation trajectory, one coach candidate); every other value matches v4. Reasoning budgets then send only the answer allowances. It is not comparable with thinking-on/n=3 cells.
+
+`scripts/analyze_rsi_online.py` summarizes online runs from their files alone: paired effects with task- and
+workbook-family-resampled bootstrap intervals, a same-config first-batch noise estimate, dose–response by applied
+evolutions, outcome and failure-mode tables, the RSI trajectory and the external model's token ledger. Binary
+`reward` stays primary; `modification_accuracy`, `regression_accuracy` and their per-task mean are reported for
+cells whose binary reward sits at the floor.

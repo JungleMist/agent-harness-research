@@ -20,7 +20,7 @@ from agent_research.common.paths import ROOT
 from agent_research.optimizations.self_improvement.apply import apply_state
 from agent_research.optimizations.self_improvement.coach import HarborCoachRunner, verified_artifact
 from agent_research.optimizations.self_improvement.protocol import load_protocol, select_splits
-from agent_research.optimizations.self_improvement.records import records_from_run
+from agent_research.optimizations.self_improvement.records import records_from_run, validate_observer_subject
 from agent_research.optimizations.self_improvement.schedule import (
     Evolution, resume_record, run_online, task_order, validate_task)
 
@@ -222,6 +222,38 @@ def test_coach_native_budget_survives_the_harbor_launcher(tmp_path, monkeypatch)
         asyncio.run(HarborCoachRunner({}).run(job))
 
 
+def test_coach_thinking_style_survives_the_harbor_launcher(tmp_path, monkeypatch):
+    """A DeepSeek-style coach switches reasoning with its native object, not vLLM chat-template kwargs."""
+    spec = importlib.util.spec_from_file_location("coach_launcher", ROOT / "scripts/run_harbor_task.py")
+    launcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launcher)
+    from agent_research.common.llm import resolve_thinking_config
+    job = coach_job(tmp_path, {"steps": 3, "wall_seconds": 20, "command_timeout": 5, "thinking": True,
+                               "reasoning_budget": {"mode": "total_only"}})
+
+    class Captured(Exception):
+        pass
+
+    async def create(_job):
+        config = yaml.safe_load((job.workdir / "coach_run/mini_swe.override.yaml").read_text())
+        assert config["model"]["thinking_style"] == "deepseek" and config["model"]["max_output_tokens"] == 4096
+        assert resolve_thinking_config(config["model"]) == {"extra_body": {"thinking": {"type": "enabled"}}}
+        raise Captured()
+
+    async def spawn(*command, **kwargs):
+        def field(flag):
+            return command[command.index(flag) + 1]
+        from pathlib import Path
+        await launcher.run(Path(field("--task")), Path(field("--output")), field("--model"), 3, 20, 5,
+                           model_config=Path(field("--model-config")), agent_config=Path(field("--agent-config")),
+                           coach_output_retries=int(field("--coach-output-retries")))
+
+    monkeypatch.setattr(launcher.Job, "create", create)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(Captured):
+        asyncio.run(HarborCoachRunner({"thinking_style": "deepseek"}).run(job))
+
+
 # --- Protocol and schedules ----------------------------------------------------------------------
 
 def test_shipped_protocols_load_into_rsi_settings():
@@ -263,7 +295,7 @@ def script_args(tmp_path, dataset, config, **overrides):
     return SimpleNamespace(**{**dict(dataset=dataset, output=tmp_path / "run", experiment_config=config, train=None,
                                      dev=None, test=None, train_ratio=None, agent_config=HARBOR_AGENT, model_config=None,
                                      prompt_config=None, environment_config=None, workers=1, smoke=True, steps=None,
-                                     resume=False), **overrides})
+                                     wall_time=None, resume=False, rsi_model_config=None), **overrides})
 
 
 def test_offline_multiround_uses_previous_train_and_predeclared_test_round(tmp_path, monkeypatch):
@@ -274,12 +306,14 @@ def test_offline_multiround_uses_previous_train_and_predeclared_test_round(tmp_p
     learned, dispatched = [], {}
 
     async def dispatch(task_root, stage, *, task_names, rsi_state, **kwargs):
-        dispatched[stage.name] = (task_names, rsi_state)
+        dispatched[stage.name] = (task_names, rsi_state, kwargs.get("wall"))
         return {"completed": len(task_names), "errors": 0, "reward_metrics": {},
                 "tasks": [{"task": task, "status": "completed",
                            "rewards": {"reward": int(rsi_state is not None)}} for task in task_names]}
 
     class FakeEvolution:
+        provenance = None
+
         def __init__(self, *args, **kwargs):
             pass
 
@@ -289,13 +323,14 @@ def test_offline_multiround_uses_previous_train_and_predeclared_test_round(tmp_p
 
     monkeypatch.setattr(script, "run_dataset", dispatch)
     monkeypatch.setattr(script, "Evolution", FakeEvolution)
-    args = script_args(tmp_path, dataset, config)
+    args = script_args(tmp_path, dataset, config, wall_time=1234)
     asyncio.run(script.run(args))
     train = dispatched["r0_train"][0]
     assert [item[:3] for item in learned] == [("r0_train", train, 1), ("r1_train", train, 2)]
     assert learned[1][3] == args.output / "evolution_round_1/state.json"
-    assert dispatched["r0_dev"][0] == dispatched["r2_dev"][0] and dispatched["r0_test"][1] is None
+    assert dispatched["r0_dev"][0] == dispatched["r2_dev"][0] and dispatched["r0_dev"][1] is None
     assert dispatched["r1_test"][1].parent.name == "evolution_round_1" and "r2_test" not in dispatched
+    assert {budget for _, _, budget in dispatched.values()} == {1234}
     protocol = read_json(args.output / "run_protocol.json")
     assert protocol["status"] == "completed" and protocol["effects"]["r2_dev"]["mean_reward_delta"] == 1
 
@@ -524,3 +559,124 @@ def test_smoke_selects_scripted_transport_and_coach_runner():
     assert type(smoke.l2.runner).__name__ == "ScriptedCoachRunner" and smoke.llm.model == "engineering_smoke"
     real = Evolution(protocol, load_adapter(HARBOR_AGENT, model_config=ROOT / "configs/models/remote.yaml"), smoke=False)
     assert isinstance(real.l2.runner, HarborCoachRunner)
+
+
+def test_rsi_transport_switches_thinking_with_the_profile_style(tmp_path, monkeypatch):
+    """Judges and the length fallback send thinking=False; it must reach the endpoint in its own dialect."""
+    from agent_research.optimizations.self_improvement import transport
+    from agent_research.optimizations.self_improvement.transport import client_factory, llm_config
+    from rsi import Sampling
+    sent = []
+
+    class Transport:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def request(self, messages, **options):
+            sent.append(options)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{}"), finish_reason="stop")],
+                                   usage=None)
+
+    monkeypatch.setattr(transport, "ChatTransport", Transport)
+    vllm = llm_config(load_adapter(HARBOR_AGENT, model_config=ROOT / "configs/models/remote.yaml"), smoke=False)
+    deepseek = llm_config(external_rsi_model(), smoke=False)
+    for llm, on, off in ((vllm, {"chat_template_kwargs": {"enable_thinking": True}},
+                           {"chat_template_kwargs": {"enable_thinking": False}}),
+                         (deepseek, {"thinking": {"type": "enabled"}}, {"thinking": {"type": "disabled"}})):
+        adapter = load_adapter(HARBOR_AGENT, model_config=ROOT / (
+            "configs/models/remote.yaml" if llm is vllm else "configs/models/remote_deepseek_flash_rsi.yaml"))
+        client = client_factory(adapter)(llm, Sampling(0, 1), 30)
+        assert client.transport.kwargs["model_name"] == llm.model
+        for thinking, expected in ((True, on), (False, off), (None, None)):
+            client.complete([{"role": "user", "content": "x"}], max_tokens=5, response_format={}, thinking=thinking)
+            assert sent[-1].get("extra_body") == expected
+
+
+# --- External RSI model ---------------------------------------------------------------------------
+
+def external_rsi_model():
+    return load_adapter(HARBOR_AGENT, model_config=ROOT / "configs/models/remote_deepseek_flash_rsi.yaml")
+
+
+def test_external_rsi_model_observes_and_coaches_with_its_own_profile():
+    protocol = load_protocol(ROOT / "configs/experiments/rsi_v4_external_coach.yaml")
+    subject = load_adapter(HARBOR_AGENT, model_config=ROOT / "configs/models/remote.yaml")
+    self_coached = Evolution(protocol, subject, smoke=False)
+    external = Evolution(protocol, subject, smoke=False, rsi_model=external_rsi_model())
+    assert self_coached.llm.model == subject.resolve_model_config()["name"]
+    assert self_coached.l2.runner.model_profile == subject.config["model"] and not self_coached.external
+    assert external.llm.model == "openai/deepseek-flash" != subject.resolve_model_config()["name"]
+    assert external.l2.runner.model_profile == external.rsi_model.config["model"]
+    assert external.l2.runner.model_profile["thinking_style"] == "deepseek"
+    provenance = external.provenance
+    assert provenance["external_rsi_model"] and provenance["model"] == "openai/deepseek-flash"
+    assert provenance["model_config"] == external.rsi_model.config_sources["model"]
+    serialized = json.dumps(provenance)
+    assert "api_key" not in serialized
+    if external.llm.api_key:
+        assert external.llm.api_key not in serialized
+    smoke = Evolution(protocol, subject, smoke=True, rsi_model=external_rsi_model())
+    assert smoke.llm.model == "engineering_smoke" and type(smoke.l2.runner).__name__ == "ScriptedCoachRunner"
+
+
+def test_observer_validation_separates_the_subject_from_the_external_rsi_model(tmp_path):
+    protocol = load_protocol(ROOT / "configs/experiments/rsi_v4_external_coach.yaml")
+    subject = load_adapter(HARBOR_AGENT, model_config=ROOT / "configs/models/remote.yaml")
+    observer = Evolution(protocol, subject, smoke=False, rsi_model=external_rsi_model()).llm
+    batch = {"model": subject.resolve_model_config()["name"], "composition": {"harness": "mini_swe"}}
+    validate_observer_subject(batch, subject, observer, tmp_path, external=True)
+    provenance = read_json(tmp_path / "observer_provenance.json")
+    assert provenance["external_rsi_model"] and provenance["model"] == observer.model
+    assert provenance["subject_model"] == batch["model"]
+    with pytest.raises(ValueError, match="does not match subject"):
+        validate_observer_subject({**batch, "model": "openai/other"}, subject, observer, tmp_path, external=True)
+    with pytest.raises(ValueError, match="Observer harness"):
+        validate_observer_subject({**batch, "composition": {"harness": "micro"}}, subject, observer, tmp_path,
+                                  external=True)
+    # Without an external model the observer must still be the subject's own model.
+    with pytest.raises(ValueError, match="Observer model"):
+        validate_observer_subject(batch, subject, observer, tmp_path)
+    self_coached = Evolution(protocol, subject, smoke=False).llm
+    assert self_coached.model == batch["model"]
+    validate_observer_subject(batch, subject, self_coached, tmp_path)
+    assert not read_json(tmp_path / "observer_provenance.json")["external_rsi_model"]
+
+
+def test_online_records_the_rsi_model_and_resume_rejects_another_one(tmp_path):
+    out = tmp_path / "out"
+    identity = {"model": "openai/deepseek-flash", "endpoint_sha256": "abc", "external_rsi_model": True}
+
+    async def dispatch(root, dest, names, state):
+        return result(names)
+
+    async def evolve(run, root, names, dest, index, previous):
+        path = dest / "state.json"
+        write_json(path, {})
+        return path
+
+    kwargs = dict(dispatch=dispatch, evolve=evolve, compare=lambda *a: {}, smoke=True, environment_config=None)
+    asyncio.run(run_online(DATASET, out, online_config(10, False), rsi_model=identity, **kwargs))
+    protocol = read_json(out / "run_protocol.json")
+    assert protocol["status"] == "completed" and protocol["rsi_model"] == identity
+    asyncio.run(run_online(DATASET, out, online_config(10, False), resume=True, rsi_model=identity, **kwargs))
+    assert read_json(out / "run_protocol.json") == protocol  # a completed run is a no-op
+    with pytest.raises(ValueError, match="RSI model"):
+        resume_record(out, online_config(10, False), smoke=True, rsi_model={**identity, "model": "openai/other"})
+    with pytest.raises(ValueError, match="RSI model"):
+        resume_record(out, online_config(10, False), smoke=True)
+
+
+def test_online_external_coach_smoke_runs_real_methods(tmp_path):
+    """rsi_v4: the external profile drives observer and coach, all scripted; no Docker or model."""
+    config = smoke_protocol(tmp_path, "rsi_v4_external_coach.yaml", 10)
+    evolve = Evolution(config, load_adapter(HARBOR_AGENT), smoke=True, rsi_model=external_rsi_model())
+
+    async def dispatch(task_root, destination, names, state):
+        return fake_batch(task_root, destination, names, reward=lambda name: int(name.endswith("1")))
+
+    asyncio.run(run_online(DATASET, tmp_path / "out", config, dispatch=dispatch, evolve=evolve, smoke=True,
+                           environment_config=None, rsi_model=evolve.provenance))
+    protocol = read_json(tmp_path / "out/run_protocol.json")
+    assert protocol["status"] == "completed" and protocol["rsi_model"]["external_rsi_model"]
+    assert protocol["rsi_model"]["model"] == "engineering_smoke"
+    assert [entry["evolution"]["l2_status"] for entry in protocol["batches"][:-1]] == ["accepted", "accepted"]

@@ -21,15 +21,20 @@ def llm_config(adapter, *, smoke):
 
 
 class TransportClient:
-    """rsi.ChatClient over the project's credential-safe ChatTransport."""
+    """rsi.ChatClient over the project's credential-safe ChatTransport.
 
-    def __init__(self, transport, model):
-        self.transport, self.model = transport, model
+    ``thinking_style`` is the profile's reasoning-switch parameter, so an explicit
+    ``thinking=False`` (judges, the length fallback) reaches endpoints that ignore vLLM
+    chat-template kwargs.
+    """
+
+    def __init__(self, transport, model, thinking_style="chat_template_kwargs"):
+        self.transport, self.model, self.thinking_style = transport, model, thinking_style
 
     def complete(self, messages, *, max_tokens, response_format, thinking=None, thinking_token_budget=None):
         fields = {}
         if thinking is not None:
-            settings = {"enable_thinking": thinking}
+            settings = {"enable_thinking": thinking, "thinking_style": self.thinking_style}
             if thinking_token_budget is not None:
                 settings["thinking_token_budget"] = thinking_token_budget
             fields = resolve_thinking_config(settings)
@@ -49,13 +54,14 @@ class TransportClient:
 def client_factory(adapter):
     """Each RSI session gets its own transport and wall-time allowance; retries follow the profile."""
     request = adapter.resolve_request_config()
+    style = adapter.config["model"].get("thinking_style", "chat_template_kwargs")
 
     def connect(llm, sampling, wall_seconds):
         transport = ChatTransport(
             model_name=llm.model, api_key=llm.api_key, retry_config=request["retry"], wall_time_limit=wall_seconds,
             model_kwargs={"api_base": llm.base_url, "timeout": request["request_timeout"], "num_retries": 0,
                           **sampling.to_dict()})
-        return TransportClient(transport, llm.model)
+        return TransportClient(transport, llm.model, style)
     return connect
 
 

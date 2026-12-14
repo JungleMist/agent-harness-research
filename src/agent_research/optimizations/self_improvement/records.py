@@ -47,14 +47,24 @@ def records_from_run(run, dataset, task_ids, *, smoke, id_prefix=""):
     return batch, records
 
 
-def validate_observer_subject(batch, harness, llm, output):
-    """Validate execution identities; file paths/hashes are provenance, never run locks."""
-    if batch["model"] != llm.model:
-        raise ValueError(f"Observer model {llm.model!r} does not match source batch {batch['model']!r}")
+def validate_observer_subject(batch, harness, llm, output, *, external=False):
+    """Validate execution identities; file paths/hashes are provenance, never run locks.
+
+    The corpus is always this cell's own trajectories. Without an ``external`` RSI model the
+    observer is the subject's model; with one it may differ, but the source batch must still
+    come from the configured subject.
+    """
     if batch["composition"]["harness"] != harness.manifest.name:
         raise ValueError("Observer harness does not match source batch")
+    if external:
+        subject = harness.resolve_model_config()["name"]
+        if batch["model"] != subject:
+            raise ValueError(f"Source batch model {batch['model']!r} does not match subject {subject!r}")
+    elif batch["model"] != llm.model:
+        raise ValueError(f"Observer model {llm.model!r} does not match source batch {batch['model']!r}")
     write_json(output / "observer_provenance.json", {
-        "model": llm.model, "harness": harness.manifest.name,
+        "model": llm.model, "subject_model": batch["model"], "external_rsi_model": external,
+        "harness": harness.manifest.name,
         "source_config_sources": batch.get("config_sources", {}),
         "observer_config_sources": harness.config_sources,
         "source_metadata_changed": batch.get("config_sources", {}) != harness.config_sources,
