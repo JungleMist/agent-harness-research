@@ -84,12 +84,14 @@ def task_row(folder, row):
                                           "metrics")}
     task_dir = folder / "tasks" / row["task"]
     item.update(verifier_details(task_dir))
-    native = sorted(task_dir.glob("jobs/*/*/agent/mini-swe-agent.trajectory.json"))
+    # Native chat trajectories are named <harness-format>.trajectory.json
+    # (mini-swe-agent.trajectory.json, codebuddy.trajectory.json, ...).
+    native = sorted(task_dir.glob("jobs/*/*/agent/*.trajectory.json"))
     logs = [*task_dir.glob("run.log")]
     if len(native) == 1:
         info = read_json(native[0]).get("info") or {}
         item["exit_status"] = info.get("exit_status")
-        item["submitted"] = bool((info.get("submission") or "").strip())
+        item["submitted"] = bool((info.get("submission") or "").strip()) or info.get("exit_status") == "Submitted"
         item["commands"] = []
         atif = native[0].with_name("trajectory.json")
         if atif.is_file():

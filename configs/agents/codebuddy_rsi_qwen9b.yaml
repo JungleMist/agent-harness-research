@@ -1,0 +1,25 @@
+# CodeBuddy harness profile for online RSI cells with the local Qwen3.5-9B endpoint.
+# Base harness: CodeBuddy Code 2.109.3 + required context_management + ssb-tools.
+# Subject budgets follow the RSI external-coach protocol (v5): 100 model calls, 1500s wall
+# time, 120s per command. A 20-call pilot on SpreadsheetBench-2 hit LimitsExceeded before
+# submitting, so the RSI protocol budget is retained. Control and RSI streams use the same profile.
+prompt_config: ../prompts/codebuddy.yaml
+harness:
+  name: codebuddy
+agent:
+  step_limit: 100
+  cost_limit: 0
+  wall_time_limit_seconds: 1500
+  command_timeout_seconds: 120
+extensions:
+  - name: context_management
+    last_n_observations: 3
+    context_compaction:
+      enabled: true
+      trigger_ratio: 0.8
+    observation_truncation:
+      enabled: true
+      max_tokens: 4096
+      head_ratio: 0.6
+      preserve_error_context: true
+  - name: ssb-tools

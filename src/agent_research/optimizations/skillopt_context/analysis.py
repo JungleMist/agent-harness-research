@@ -15,7 +15,12 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42) -> dict:
     )
 
     def differences(key):
-        return {t: 100 * (getattr(treatment[t], key) - getattr(control[t], key)) for t in tasks}
+        result = {}
+        for t in tasks:
+            left, right = getattr(control[t], key), getattr(treatment[t], key)
+            if left is not None and right is not None:
+                result[t] = 100 * (right - left)
+        return result
 
     primary = differences("reward")
     continuous = differences("continuous_tiebreaker")
@@ -47,6 +52,11 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42) -> dict:
         secondary[key] = {"delta": mean(ds) if ds else None, "pairs": len(ds)}
 
     def arm(scores):
+        accuracy_vals = [
+            scores[t].continuous_tiebreaker
+            for t in tasks
+            if scores[t].continuous_tiebreaker is not None
+        ]
         return {
             "delivery_counts": {
                 outcome: sum(scores[t].delivery == outcome for t in tasks)
@@ -57,7 +67,7 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42) -> dict:
             if scores
             else None,
             "pass_rate": mean(scores[t].reward for t in tasks) if tasks else None,
-            "mean_accuracy": mean(scores[t].continuous_tiebreaker for t in tasks) if tasks else None,
+            "mean_accuracy": mean(accuracy_vals) if accuracy_vals else None,
             "excluded_tasks": [t for t in sorted(scores) if scores[t].search_key is None],
         }
 

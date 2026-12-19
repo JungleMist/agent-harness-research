@@ -126,6 +126,11 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
             for t in tasks
             if scores[t].target_style_preservation is not None
         ]
+        accuracy_vals = [
+            scores[t].continuous_tiebreaker
+            for t in tasks
+            if scores[t].continuous_tiebreaker is not None
+        ]
         return dict(
             delivery_counts={
                 outcome: sum(scores[t].delivery == outcome for t in tasks)
@@ -142,7 +147,7 @@ def paired(control, treatment, clusters, *, n_bootstrap=10000, seed=42):
             if scores
             else None,
             pass_rate=mean(scores[t].reward for t in tasks) if tasks else None,
-            mean_accuracy=mean(scores[t].continuous_tiebreaker for t in tasks) if tasks else None,
+            mean_accuracy=mean(accuracy_vals) if accuracy_vals else None,
             target_style_preservation_mean=mean(tsp_vals) if tsp_vals else None,
             excluded_tasks=[t for t in sorted(scores) if scores[t].search_key is None],
         )

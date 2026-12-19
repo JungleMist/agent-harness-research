@@ -169,18 +169,35 @@ class DeadlineExceeded(RuntimeError):
 
 
 class RequestPolicy:
-    """Our request loop owns retries, clamped to the remaining task wall time."""
+    """Our request loop owns retries, clamped to the remaining task wall time.
 
-    def __init__(self, retry_config=None, wall_time_limit=0):
+    ``per_request_limit`` optionally caps one ``call`` (including its retries and waits),
+    independently of the session-level wall-time deadline. Harnesses whose client has its
+    own shorter request timeout (CodeBuddy CLI's OpenAI client defaults to 600s) use it to
+    stop cleanly before the client abandons the request.
+    """
+
+    def __init__(self, retry_config=None, wall_time_limit=0, per_request_limit=None):
+        if per_request_limit is not None and (
+                isinstance(per_request_limit, bool) or not isinstance(per_request_limit, (int, float))
+                or not math.isfinite(per_request_limit) or per_request_limit <= 0):
+            raise ValueError("per_request_limit must be a positive finite number or null")
         self.retry_config = retry_config or dict(REQUEST_DEFAULTS)
         self.deadline = time.monotonic() + wall_time_limit if wall_time_limit > 0 else None
+        self.per_request_limit = per_request_limit
         self.attempts = 0
         self.events = []
 
-    def remaining(self):
-        remaining = self.deadline - time.monotonic() if self.deadline is not None else None
+    def remaining(self, request_deadline=None):
+        deadline = self.deadline
+        per_request = (request_deadline is not None
+                       and (deadline is None or request_deadline < deadline))
+        if per_request:
+            deadline = request_deadline
+        remaining = deadline - time.monotonic() if deadline is not None else None
         if remaining is not None and remaining <= 0:
-            raise DeadlineExceeded("TimeExceeded during model request/retry")
+            raise DeadlineExceeded("Model request exceeded its per-request time limit" if per_request
+                                   else "TimeExceeded during model request/retry")
         return remaining
 
     def call(self, send, timeout):
@@ -189,10 +206,11 @@ class RequestPolicy:
         from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_random_exponential
         config = self.retry_config
         backoff = wait_random_exponential(min=config["min_wait"], max=config["max_wait"])
+        request_deadline = time.monotonic() + self.per_request_limit if self.per_request_limit else None
 
         def wait(state):
             delay = backoff(state)
-            remaining = self.remaining()
+            remaining = self.remaining(request_deadline)
             return delay if remaining is None else min(delay, remaining)
 
         def report(state):
@@ -205,7 +223,7 @@ class RequestPolicy:
                                                   litellm.RateLimitError, litellm.InternalServerError)),
                     before_sleep=report, reraise=True):
                 with attempt:
-                    remaining = self.remaining()
+                    remaining = self.remaining(request_deadline)
                     self.attempts += 1
                     started = time.monotonic()
                     try:
@@ -217,7 +235,7 @@ class RequestPolicy:
                         self.events.append({"attempt": self.attempts, "seconds": time.monotonic() - started, "status": "success"})
             return response
         except Exception:
-            self.remaining()
+            self.remaining(request_deadline)
             raise
 
 
@@ -253,13 +271,13 @@ class ChatTransport:
     """LiteLLM chat completions without serializing credentials."""
 
     def __init__(self, *, model_name, model_kwargs=None, api_key=None, cost_tracking="default",
-                 retry_config=None, wall_time_limit=0, max_output_tokens=None):
+                 retry_config=None, wall_time_limit=0, max_output_tokens=None, per_request_limit=None):
         self.model_name = model_name
         self.model_kwargs = dict(model_kwargs or {})
         self._api_key = api_key
         self.cost_tracking = cost_tracking
         self.max_output_tokens = max_output_tokens
-        self.policy = RequestPolicy(retry_config, wall_time_limit)
+        self.policy = RequestPolicy(retry_config, wall_time_limit, per_request_limit)
 
     def _send(self, messages, options):
         import litellm

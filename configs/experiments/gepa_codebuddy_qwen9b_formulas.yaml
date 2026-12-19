@@ -1,0 +1,27 @@
+agent_config: configs/agents/codebuddy_gepa_qwen9b.yaml
+audit_tasks: 2
+environment_config: configs/environments/harbor_docker_submission.yaml
+h3_panel_size: 24
+model_config: configs/models/local_qwen35-9b-256k-safe.yaml
+ratios:
+- 0.35
+- 0.2
+- 0.45
+reflector:
+  model_config: configs/models/remote_deepseek_flash_optimizer.yaml
+  output_retries: 2
+search:
+  enable_merge: false
+  feedback_mode: trajectory
+  max_candidates: 2
+  max_cost_usd: null
+  max_eval_calls: 10
+  minibatch_size: 4
+  update_mode: targeted
+search_seeds:
+- 42
+seed_preset: weak
+shuffle_seed: 42
+timing_b_config: null
+val_eval_limit: 2
+split_file: configs/splits/codebuddy_opt_formulas.json

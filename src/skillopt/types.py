@@ -90,8 +90,8 @@ class RejectedEdit:
     step: int
     candidate_sha256: str
     patches: tuple[dict, ...]
-    parent_score: tuple[float, float]
-    candidate_score: tuple[float, float]
+    parent_score: tuple[float, ...]
+    candidate_score: tuple[float, ...]
     reason: str
 
     def to_dict(self) -> dict:
@@ -114,8 +114,8 @@ class RejectedEdit:
             step=int(data["step"]),
             candidate_sha256=str(data["candidate_sha256"]),
             patches=tuple(data.get("patches") or ()),
-            parent_score=(float(data["parent_score"][0]), float(data["parent_score"][1])),
-            candidate_score=(float(data["candidate_score"][0]), float(data["candidate_score"][1])),
+            parent_score=tuple(float(value) for value in data["parent_score"]),
+            candidate_score=tuple(float(value) for value in data["candidate_score"]),
             reason=str(data["reason"]),
         )
 
@@ -185,6 +185,7 @@ class EvalScore:
     delivery: str = "unknown"
     exit_status: str = ""
     model_responded: bool = False
+    reward_only: bool = False
 
     @property
     def continuous_tiebreaker(self) -> float | None:
@@ -193,8 +194,12 @@ class EvalScore:
         return (self.modification_accuracy + self.regression_accuracy) / 2
 
     @property
-    def search_key(self) -> tuple[float, float] | None:
-        if self.status != "completed" or self.reward is None or self.continuous_tiebreaker is None:
+    def search_key(self) -> tuple[float, ...] | None:
+        if self.status != "completed" or self.reward is None:
+            return None
+        if self.reward_only:
+            return (self.reward,)
+        if self.continuous_tiebreaker is None:
             return None
         return self.reward, self.continuous_tiebreaker
 

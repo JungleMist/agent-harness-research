@@ -49,6 +49,7 @@ def _rollout_payload(rollout: TaskRollout) -> dict:
         "exit_status": rollout.exit_status,
         "delivery": rollout.score.delivery,
         "score": list(rollout.score.search_key) if rollout.score.search_key is not None else None,
+        "reward_only": rollout.score.reward_only,
         "reward": rollout.score.reward,
         "modification_accuracy": rollout.score.modification_accuracy,
         "regression_accuracy": rollout.score.regression_accuracy,

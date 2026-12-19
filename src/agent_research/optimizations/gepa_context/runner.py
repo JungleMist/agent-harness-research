@@ -8,7 +8,12 @@ import time
 from gepa.engine import BudgetReached, read, save
 from gepa.types import SLOT_NAMES, Candidate, EvalScore, TaskRollout, digest, is_tool_slot
 
-from agent_research.optimizations.rollout import reject_context_overflow, summarize_action as _action
+from agent_research.optimizations.rollout import (
+    reject_context_overflow,
+    submission_present,
+    summarize_action as _action,
+    task_reward_only,
+)
 
 from .diagnostics import derive_task_visible_diagnostics
 from .manifest import GepaContextConfig
@@ -143,6 +148,7 @@ def summary_record(dataset, output, item, category):
     metrics = item["metrics"]
     rewards = (item["rewards"] or {}) if item["status"] == "completed" else {}
     verdict = _trace(list(trial_path.glob("jobs/*/*/verifier/result.json")))
+    reward_only = task_reward_only(dataset, task)
     delivery = "unknown"
     if item["status"] == "completed":
         if verdict.get("missing_output"):
@@ -151,6 +157,8 @@ def summary_record(dataset, output, item, category):
             delivery = "invalid"
         elif verdict.get("missing_output") is False:
             delivery = "delivered"
+        elif reward_only:
+            delivery = "delivered" if submission_present(trial_path) else "missing"
         elif item.get("model_failure") == "RepeatedFormatError":
             # Harbor can record this model exit without running the verifier.
             folders = list(trial_path.glob("jobs/*/*/artifacts/workbooks"))
@@ -162,7 +170,9 @@ def summary_record(dataset, output, item, category):
             if metric not in rewards and metric in verdict:
                 rewards[metric] = verdict[metric]
     if delivery in {"missing", "invalid"}:
-        rewards = dict(reward=0.0, modification_accuracy=0.0, regression_accuracy=0.0)
+        rewards = {"reward": 0.0} if reward_only else dict(
+            reward=0.0, modification_accuracy=0.0, regression_accuracy=0.0
+        )
         if "target_style_preservation" in verdict or verdict.get("comparison") == "attributes":
             rewards["target_style_preservation"] = 0.0
     if item["status"] != "completed":
@@ -210,6 +220,7 @@ def summary_record(dataset, output, item, category):
         target_style_preservation=rewards.get("target_style_preservation"),
         outcome_category=outcome_category,
         post_submission_repair=info.get("post_submission_repair"),
+        reward_only=reward_only,
     )
     actions, errors = [], []
     for step in atif.get("steps", []):

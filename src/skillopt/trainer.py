@@ -30,18 +30,21 @@ def rollout_from_record(record: dict) -> TaskRollout:
     return TaskRollout(**(record | {"score": EvalScore(**record["score"])}))
 
 
-def aggregate_scores(scores: Sequence[EvalScore]) -> tuple[float, float] | None:
-    """Compute lexicographic (mean_reward, mean_continuous_accuracy) over scored tasks."""
+def aggregate_scores(scores: Sequence[EvalScore]) -> tuple[float, ...] | None:
+    """Compute lexicographic mean score key over scored tasks (reward; continuous when present)."""
     keys = [s.search_key for s in scores if s.search_key is not None]
     if not keys:
         return None
-    return mean(k[0] for k in keys), mean(k[1] for k in keys)
+    width = max(len(key) for key in keys)
+    return tuple(
+        mean(key[index] if index < len(key) else 0.0 for key in keys) for index in range(width)
+    )
 
 
 def shared_comparison(
     parent_scores: Sequence[EvalScore],
     child_scores: Sequence[EvalScore],
-) -> tuple[int, tuple[float, float] | None, tuple[float, float] | None]:
+) -> tuple[int, tuple[float, ...] | None, tuple[float, ...] | None]:
     """Compare parent and child on the exact intersection of scored tasks."""
     left = {s.task_id: s for s in parent_scores if s.search_key is not None}
     right = {s.task_id: s for s in child_scores if s.search_key is not None}
@@ -156,7 +159,7 @@ class SkillOptTrainer:
         agg = aggregate_scores(scores)
         if agg is None:
             return (-1.0, -1.0, -len(candidate.markdown), -order_idx)
-        return (agg[0], agg[1], -len(candidate.markdown), -order_idx)
+        return (agg[0], agg[1] if len(agg) > 1 else 0.0, -len(candidate.markdown), -order_idx)
 
     @staticmethod
     def _write_checkpoint(ckpt_dir: Path, name: str, candidate: SkillCandidate) -> None:
