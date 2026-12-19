@@ -31,6 +31,8 @@ class ComposedModel(CredentialSafeLitellmModel):
             from agent_research.tools.spreadsheet import tool_schemas
             self.tools = tool_schemas(BASH_TOOL)
         self.gepa = gepa
+        if self.gepa:
+            self.tools = self.gepa.apply_tools(self.tools)
         self.skillopt = skillopt
         self.ssb_tools = ssb_tools
         self.prompts = deepcopy(prompts or {})
@@ -52,7 +54,7 @@ class ComposedModel(CredentialSafeLitellmModel):
 
     def _request(self, messages, **kwargs):
         summary = kwargs.pop("_summary", False)
-        if not summary and not self.ssb_tools:
+        if not summary and not self.ssb_tools and not (self.gepa and self.gepa.has_tool_slots):
             return super()._request(messages, **kwargs)
         options = self.config.model_kwargs | kwargs
         if summary:
@@ -100,7 +102,7 @@ class ComposedModel(CredentialSafeLitellmModel):
             if self.gepa:
                 self.gepa.before_prepare(messages)
                 messages = self.gepa.outbound(messages)
-                self.gepa.audit(self._prepare_messages_for_api(messages))
+                self.gepa.audit(self._prepare_messages_for_api(messages), tools=self.tools)
             if self.skillopt:
                 self.skillopt.before_prepare(messages)
                 messages = self.skillopt.outbound(messages)
@@ -112,7 +114,7 @@ class ComposedModel(CredentialSafeLitellmModel):
             outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
             prepared = self._prepare_messages_for_api(outbound)
             if self.gepa:
-                self.gepa.audit(prepared)
+                self.gepa.audit(prepared, tools=self.tools)
             if self.skillopt:
                 self.skillopt.audit(prepared)
             self.context_requests.append(self.pipeline.request_record(current, prepared, bool(attempt), self.count_tokens(outbound)))

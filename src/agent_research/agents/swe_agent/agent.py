@@ -280,9 +280,10 @@ class ResearchSweDefaultAgent(DefaultAgent):
             self.n_calls += 1
 
             if self.pipeline is None:
+                tools = self.model.tool_schemas if self.model.tools.use_function_calling else None
                 if self.gepa:
                     outbound = self.gepa.outbound(prepared)
-                    self.gepa.audit(self.model.prepare_messages_for_api(outbound))
+                    self.gepa.audit(self.model.prepare_messages_for_api(outbound), tools=tools)
                     prepared = outbound
                 if self.skillopt:
                     outbound = self.skillopt.outbound(prepared)
@@ -297,7 +298,10 @@ class ResearchSweDefaultAgent(DefaultAgent):
                 outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
                 api_msgs = self.model.prepare_messages_for_api(outbound)
                 if self.gepa:
-                    self.gepa.audit(api_msgs)
+                    self.gepa.audit(
+                        api_msgs,
+                        tools=self.model.tool_schemas if self.model.tools.use_function_calling else None,
+                    )
                 if self.skillopt:
                     self.skillopt.audit(api_msgs)
                 self.context_requests.append(

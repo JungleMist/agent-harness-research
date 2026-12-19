@@ -212,7 +212,10 @@ def compose_config(agent_config=None, model_config=None, prompt_config=None) -> 
                 raise ValueError("prompt config gepa_slots requires the gepa_context extension")
             detected_preset = active_opt[4](prompt_path)
             if prompt_config is not None or gepa_ext.get("slots") is None:
-                gepa_ext["slots"] = prompt_slots
+                existing_tool_slots = {
+                    k: v for k, v in (gepa_ext.get("slots") or {}).items() if k.startswith("tool_desc:")
+                }
+                gepa_ext["slots"] = {**existing_tool_slots, **prompt_slots}
                 if prompt_config is not None:
                     if detected_preset is not None:
                         gepa_ext["seed_preset"] = detected_preset

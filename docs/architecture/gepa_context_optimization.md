@@ -134,3 +134,14 @@ Harbor 的工作簿采集与 verifier 可用性由实验前的一次性 oracle �
   1. 实验配置：`seed_preset: weak | standard | strong`（4B 配套配置见 `configs/experiments/gepa_v1_qwen4b_featherless.yaml`、`gepa_v1_qwen4b_featherless_standard.yaml`、`gepa_v1_qwen4b_featherless_strong.yaml`）；
   2. CLI 覆盖：`scripts/run_gepa_experiment.py --seed-preset {weak,standard,strong}`（`--resume` 会校验与 `run_protocol.json` 记录一致）；
   3. 通用运行入口与 agent 配置：`--prompt-config configs/prompts/gepa_swe_{standard,strong}.yaml`，或在 `extensions` 的 `gepa_context` 项中设置 `seed_preset`。
+
+### 8.4 工具集 description 上下文注入（2026-12-17）
+
+GEPA 槽位机制已扩展至 OpenAI Function Calling 工具的顶层 `function.description`，同时覆盖自定义/静态工具集（`mini_swe`、`micro`、`ssb-tools`）与第三方 harness（`swe_agent`、`codebuddy` 及外部 CLI）：
+
+- **独立槽位与消融边界**：每个工具对应独立槽位 `tool_desc:<tool_name>`（`src/gepa/types.py`），可与现有 5 个消息槽位通过 `gepa_context.optimize_context_slots`（`true`/`false`）自由组合，支持纯工具描述优化、仅消息上下文优化或联合优化；冻结消息槽位（`editable=False`）由 `gepa.validation.validate` 强制保护。
+- **双模式注入（`tool_descriptions.mode`）**：
+  - `append`（默认）：保留工具原始 `description` 骨架，在末尾追加可编辑文本（允许空串 `""` 作为零干预 `C0`，默认上限 1200 字符）；
+  - `replace`：以发现到的原始 `description` 作为 `C0` 种子（禁止空串），允许全量改写，上限自适应为 `max(configured, len(seed) + replace_headroom_chars)`。
+- **统一发现与第三方零 LLM 预探测**：`HarnessAdapter.discover_tools(*, smoke=False)` 为所有 harness 提供统一工具发现入口；动态第三方 harness（`codebuddy`）在实验初始化时拦截首帧 `req["tools"]` 并立即发送 `{"stop": True}` 终止（零 LLM 调用），将工具目录持久化到 `config_snapshot/tool_catalog.json` 供后续搜索、`--resume` 与批量子进程复用；支持 `include`/`exclude` 白黑名单过滤（`include` 缺失时初始化立即报错）及跨 harness 显式 `aliases`。
+- **运行时性能与审计**：仅改写 `function.description` 并锁定 `name`/`parameters`；静态 harness 在 trial 启动时应用一次，动态 harness 通过 `(name, description)` 轻量签名记忆化缓存与写时复制（共享 `parameters` 引用）避免每轮深拷贝与重复哈希；修改后的 `tools` 在 `count_tokens` 之前生效，摘要调用保持 `tools=None`；`exposure_log` 新增 `tools_sha256`（仅在启用工具槽位时写入），canary 检查验证工具槽位与消息槽位互不污染。

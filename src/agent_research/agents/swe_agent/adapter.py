@@ -1,6 +1,7 @@
 """SWE-agent harness adapter wiring SWEEnv, ExecutorDeployment, ResearchSweModel, and dual trajectories."""
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,35 @@ def _bundle_path(name: str) -> Path:
     return (ROOT / "third_party" / "swe-agent" / "tools" / name).resolve()
 
 
+def _build_tool_config(
+    config: dict[str, Any],
+    prompts: dict[str, Any],
+    command_timeout: int,
+) -> tuple[ToolConfig, dict[str, Any] | None]:
+    ssb_tools = extension_options(config, "ssb-tools") is not None
+    bundles: list[Bundle] = []
+    ssb_tools_info: dict[str, Any] | None = None
+    if ssb_tools:
+        submit_dir = _bundle_path("submit")
+        view_xlsx_dir = _bundle_path("view_xlsx")
+        bundles = [Bundle(path=submit_dir), Bundle(path=view_xlsx_dir)]
+        ssb_tools_info = {
+            "bundles": [str(submit_dir), str(view_xlsx_dir)],
+            "view_xlsx_sha256": hashlib.sha256((view_xlsx_dir / "bin" / "view_xlsx").read_bytes()).hexdigest(),
+            "submit_sha256": hashlib.sha256((submit_dir / "bin" / "submit").read_bytes()).hexdigest(),
+        }
+    tool_kwargs: dict[str, Any] = {
+        "bundles": bundles,
+        "enable_bash_tool": True,
+        "parse_function": FunctionCallingParser(),
+        "execution_timeout": command_timeout,
+        "max_consecutive_execution_timeouts": 3,
+    }
+    if "format_error_template" in prompts:
+        tool_kwargs["format_error_template"] = prompts["format_error_template"]
+    return ToolConfig(**tool_kwargs), ssb_tools_info
+
+
 class SweAgentAdapter:
     manifest = MANIFEST
 
@@ -66,6 +96,13 @@ class SweAgentAdapter:
 
     def resolve_request_config(self) -> dict[str, Any]:
         return resolve_request_config(self.config.get("model"))
+
+    def discover_tools(self, *, smoke: bool = False) -> list[dict[str, Any]]:
+        del smoke
+        prompts = dict(self.config.get("prompts", self.config["agent"]))
+        command_timeout = self.config["agent"].get("command_timeout_seconds") or 60
+        tool_config, _ = _build_tool_config(self.config, prompts, command_timeout)
+        return deepcopy(tool_config.tools)
 
     def metrics(self, data: dict[str, Any]) -> dict[str, Any]:
         return chat_trajectory_metrics(data)
@@ -115,28 +152,7 @@ class SweAgentAdapter:
         task_vars = task_variables(prompts, task)
         command_timeout = options.get("command_timeout_seconds") or 60
 
-        bundles: list[Bundle] = []
-        ssb_tools_info: dict[str, Any] | None = None
-        if ssb_tools:
-            submit_dir = _bundle_path("submit")
-            view_xlsx_dir = _bundle_path("view_xlsx")
-            bundles = [Bundle(path=submit_dir), Bundle(path=view_xlsx_dir)]
-            ssb_tools_info = {
-                "bundles": [str(submit_dir), str(view_xlsx_dir)],
-                "view_xlsx_sha256": hashlib.sha256((view_xlsx_dir / "bin" / "view_xlsx").read_bytes()).hexdigest(),
-                "submit_sha256": hashlib.sha256((submit_dir / "bin" / "submit").read_bytes()).hexdigest(),
-            }
-
-        tool_kwargs: dict[str, Any] = {
-            "bundles": bundles,
-            "enable_bash_tool": True,
-            "parse_function": FunctionCallingParser(),
-            "execution_timeout": command_timeout,
-            "max_consecutive_execution_timeouts": 3,
-        }
-        if "format_error_template" in prompts:
-            tool_kwargs["format_error_template"] = prompts["format_error_template"]
-        tool_config = ToolConfig(**tool_kwargs)
+        tool_config, ssb_tools_info = _build_tool_config(self.config, prompts, command_timeout)
         tool_handler = ToolHandler(tool_config)
 
         max_output_tokens = self.config["model"].get("max_output_tokens")
@@ -174,6 +190,8 @@ class SweAgentAdapter:
                 max_input_tokens=max_input_tokens,
                 sampling_config=sampling_config,
             )
+        if gepa and model.tools.use_function_calling:
+            model.tool_schemas = gepa.apply_tools(model.tool_schemas)
 
         template_kwargs: dict[str, Any] = {
             "system_template": options["system_template"],

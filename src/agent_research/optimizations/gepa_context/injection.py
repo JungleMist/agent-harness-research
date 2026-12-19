@@ -5,6 +5,17 @@ import re
 from hashlib import sha256
 
 from .manifest import GepaContextConfig
+from .tools import apply_tool_descriptions, compute_tools_sha256
+
+
+def _tools_cache_key(tools):
+    return tuple(
+        (
+            t.get("function", {}).get("name") if isinstance(t, dict) else None,
+            t.get("function", {}).get("description") if isinstance(t, dict) else None,
+        )
+        for t in tools
+    )
 
 
 def _visible_text(message):
@@ -65,11 +76,37 @@ def audit_outbound_exposure(messages, slots, index, trigger, raw=()):
 class GepaContextRuntime:
     def __init__(self, options):
         self.config = GepaContextConfig.model_validate(options)
+        self.context_slots = self.config.context_slots()
+        self.tool_slots = self.config.tool_slots()
+        self._tools_cache = None
         self.log = []
         self.pending = None
         self.pending_id = None
         self.fired = False
         self.raw = ()
+
+    @property
+    def has_tool_slots(self) -> bool:
+        return self.config.tool_descriptions_enabled and bool(self.tool_slots)
+
+    def apply_tools(self, tools):
+        if not self.has_tool_slots:
+            return tools
+        raw_key = _tools_cache_key(tools)
+        if self._tools_cache is not None and self._tools_cache[0] == raw_key:
+            return self._tools_cache[1]
+        cfg = self.config.tool_descriptions
+        assert cfg is not None
+        effective_tools, tools_sha256, tool_exposures = apply_tool_descriptions(
+            tools,
+            tool_slots=self.tool_slots,
+            mode=cfg.mode,
+            aliases=cfg.aliases,
+            separator=cfg.separator,
+        )
+        effective_key = _tools_cache_key(effective_tools)
+        self._tools_cache = (raw_key, effective_tools, effective_key, tools_sha256, tool_exposures)
+        return effective_tools
 
     def templates(self, prompts):
         result = dict(prompts)
@@ -84,7 +121,7 @@ class GepaContextRuntime:
         if missing := mapping.keys() - result.keys():
             raise ValueError(f"GEPA requires prompt skeleton fields: {sorted(missing)}")
         for field, slot in mapping.items():
-            literal = "{{ " + json.dumps(self.config.slots[slot], ensure_ascii=False) + " }}"
+            literal = "{{ " + json.dumps(self.context_slots[slot], ensure_ascii=False) + " }}"
             result[field] = result[field] + "\n" + literal
         return result
 
@@ -129,7 +166,7 @@ class GepaContextRuntime:
             message = prepared[i]
             if message["role"] != "tool" or message.get("tool_call_id") != self.pending_id:
                 continue
-            suffix = "\n<state_reminder>" + self.config.slots["turn_state_reminder"] + "</state_reminder>"
+            suffix = "\n<state_reminder>" + self.context_slots["turn_state_reminder"] + "</state_reminder>"
             content = message.get("content")
             if isinstance(content, list):
                 content = [*content, {"type": "text", "text": suffix}]
@@ -138,7 +175,38 @@ class GepaContextRuntime:
             return [*prepared[:i], dict(message, content=content), *prepared[i + 1:]]
         return prepared
 
-    def audit(self, messages):
-        self.log.append(
-            audit_outbound_exposure(messages, self.config.slots, len(self.log) + 1, self.pending, self.raw)
-        )
+    def audit(self, messages, *, tools=None):
+        entry = audit_outbound_exposure(messages, self.context_slots, len(self.log) + 1, self.pending, self.raw)
+        if self.has_tool_slots:
+            if tools is None:
+                if self._tools_cache is not None:
+                    tools_sha256, tool_exposures = self._tools_cache[3], self._tools_cache[4]
+                else:
+                    tools_sha256 = compute_tools_sha256(())
+                    tool_exposures = {
+                        slot: {
+                            "exposed": False,
+                            "roles": [],
+                            "tool_names": [],
+                            "surviving_chars": 0,
+                            "surviving_ratio": 0.0,
+                        }
+                        for slot in self.tool_slots
+                    }
+            else:
+                key = _tools_cache_key(tools)
+                if self._tools_cache is not None and self._tools_cache[2] == key:
+                    tools_sha256, tool_exposures = self._tools_cache[3], self._tools_cache[4]
+                else:
+                    cfg = self.config.tool_descriptions
+                    assert cfg is not None
+                    _, tools_sha256, tool_exposures = apply_tool_descriptions(
+                        tools,
+                        tool_slots=self.tool_slots,
+                        mode=cfg.mode,
+                        aliases=cfg.aliases,
+                        separator=cfg.separator,
+                    )
+            entry["slots"].update(tool_exposures)
+            entry["tools_sha256"] = tools_sha256
+        self.log.append(entry)

@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
+from agent_research.agents.registry import load_adapter
 from agent_research.common.config import compose_config, extension_options
 from agent_research.common.paths import ROOT
 from agent_research.optimizations.gepa_context.analysis import interaction, paired
@@ -25,9 +26,15 @@ from agent_research.optimizations.gepa_context.runner import (
     ReflectorTransport,
 )
 from agent_research.optimizations.gepa_context.splits import split_dataset
+from agent_research.optimizations.gepa_context.tools import (
+    build_tool_slot_specs,
+    catalog_to_openai_tools,
+    filter_tool_catalog,
+    normalize_tool_catalog,
+)
 from gepa import Candidate, EvalScore, GepaEngine, ReflectiveMutator
 from gepa.engine import read, save
-from gepa.types import SlotSpec, digest
+from gepa.types import digest, parse_tool_slot
 
 
 def run(args):
@@ -108,7 +115,6 @@ def run(args):
         k: GepaContextConfig.model_validate(extension_options(c, "gepa_context"))
         for k, (c, _) in resolved.items()
     }
-    initial = Candidate("c0", mechanisms["A"].slots)
     if len(profiles) == 2:
         comparable = []
         for c, _ in resolved.values():
@@ -119,6 +125,33 @@ def run(args):
             comparable.append(c)
         if comparable[0] != comparable[1] or mechanisms["A"].trigger == mechanisms["B"].trigger:
             raise ValueError("The A and B profiles must differ only in reminder timing")
+    raw_catalog = None
+    tool_catalog = None
+    tool_specs = []
+    tool_seeds = {}
+    catalog_snapshot = snapshots / "tool_catalog.json"
+    if mechanisms["A"].tool_descriptions_enabled:
+        tool_cfg = mechanisms["A"].tool_descriptions
+        assert tool_cfg is not None
+        if previous and catalog_snapshot.is_file():
+            raw_catalog = read(catalog_snapshot)
+        else:
+            probe_adapter = load_adapter(
+                profiles["A"],
+                model_config=None if previous else model,
+                prompt_config=None if previous else prompt_override,
+            )
+            raw_catalog = normalize_tool_catalog(probe_adapter.discover_tools(smoke=args.smoke))
+        tool_catalog = filter_tool_catalog(raw_catalog, include=tool_cfg.include, exclude=tool_cfg.exclude)
+        tool_specs, tool_seeds = build_tool_slot_specs(tool_catalog, tool_cfg)
+        resolved_tool_caps = {parse_tool_slot(spec.name): spec.max_chars for spec in tool_specs}
+        merged_slots = tool_seeds | dict(mechanisms["A"].slots)
+        for arm in profiles:
+            ext = next(item for item in resolved[arm][0]["extensions"] if item["name"] == "gepa_context")
+            ext["slots"] = dict(merged_slots)
+            ext["tool_descriptions"]["slot_max_chars"] = dict(resolved_tool_caps)
+            mechanisms[arm] = GepaContextConfig.model_validate(ext)
+    initial = Candidate("c0", mechanisms["A"].slots)
     effective_seed = (
         previous.get("seed_preset") or cfg.get("seed_preset", "weak")
         if previous
@@ -137,6 +170,7 @@ def run(args):
         reflector_source=dict(
             path=str(reflector_path), sha256=sha256(reflector_path.read_bytes()).hexdigest()
         ),
+        **(dict(tool_catalog_sha256=digest(tool_catalog)) if tool_catalog is not None else {}),
     )
     if args.dry_run:
         return dict(
@@ -160,6 +194,8 @@ def run(args):
         snapshots.mkdir()
         save_environment_snapshot(environment, output)
         save(output / "split_manifest.json", split)
+        if raw_catalog is not None:
+            save(catalog_snapshot, raw_catalog)
     # Keep credentials outside persisted profiles, including on subsequent phase invocations.
     for label, source in (("subject", model), ("reflector", reflector_path)):
         profile = yaml.safe_load(source.read_text())["model"]
@@ -176,7 +212,10 @@ def run(args):
             (snapshots / f"{label}.yaml").write_text(yaml.safe_dump({"model": protected}))
     if not previous:
         for arm, (config, _) in resolved.items():
-            config = dict(config)
+            config = deepcopy(config)
+            if raw_catalog is not None:
+                ext = next(item for item in config["extensions"] if item["name"] == "gepa_context")
+                ext["tool_descriptions"]["catalog_path"] = str(catalog_snapshot.resolve())
             config["model"] = yaml.safe_load((snapshots / "subject.yaml").read_text())["model"]
             (snapshots / f"{arm}.yaml").write_text(yaml.safe_dump(config))
         save(protocol_path, protocol)
@@ -202,13 +241,23 @@ def run(args):
     skip_audit = args.phase == "search" and cfg.get("audit_tasks") == 0
     reset_audit = previous and previous.get("score_order") != policy
     report = read(audit) if audit.exists() and not reset_audit else {}
+    discovered_tools = catalog_to_openai_tools(tool_catalog) if tool_catalog is not None else None
+    required_slots = {"system_role", "task_framing"} | set(tool_seeds)
     for arm in audit_arms:
         if skip_audit:
             report[arm] = {"admitted": True, "skipped_by_protocol": True, "audit_tasks": 0}
             continue
         if arm not in report:
             config = resolved[arm][0]
-            report[arm] = run_canary_check(config["prompts"], mechanisms[arm].trigger, initial.slots)
+            gepa_ext = extension_options(config, "gepa_context") or {}
+            report[arm] = run_canary_check(
+                config["prompts"],
+                mechanisms[arm].trigger,
+                initial.slots,
+                tools=discovered_tools,
+                tool_descriptions=gepa_ext.get("tool_descriptions"),
+                optimize_context_slots=mechanisms[arm].optimize_context_slots,
+            )
             sample = evaluator(arm, output / "audit" / arm).evaluate(
                 initial, split["train"][: cfg.get("audit_tasks", 4)], stage="baseline", seed=seeds[0]
             )
@@ -225,7 +274,7 @@ def run(args):
         if skip_audit:
             continue
         rows = [EvalScore(**row) for row in report[arm]["training_baseline"]]
-        report[arm].update(baseline_admission(rows, smoke=args.smoke))
+        report[arm].update(baseline_admission(rows, smoke=args.smoke, required_slots=required_slots))
     save(audit, report)
     if previous and previous.get("score_order") != policy:
         protocol["score_order"] = policy
@@ -258,7 +307,7 @@ def run(args):
             update_mode=options.pop("update_mode"),
             feedback_mode=options.pop("feedback_mode"),
             output_retries=cfg["reflector"]["output_retries"],
-            specs=[SlotSpec(k, v) for k, v in mechanisms[arm].slot_max_chars.items()],
+            specs=mechanisms[arm].build_slot_specs(tool_catalog),
         )
         ev = evaluator(arm, root / arm / "trials")
         GepaEngine(

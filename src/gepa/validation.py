@@ -14,6 +14,8 @@ def validate(slots, specs=SPECS, *, parent=None, target_slots=()):
             return False, f"invalid text length in {spec.name}"
         if any(marker in text for marker in spec.forbidden_markers):
             return False, f"forbidden marker in {spec.name}"
+        if parent and not spec.editable and text != parent.slots[spec.name]:
+            return False, f"frozen slot edited in {spec.name}"
         if parent and spec.name not in target_slots and text != parent.slots[spec.name]:
             return False, f"unexpected edit in {spec.name}"
     return True, None

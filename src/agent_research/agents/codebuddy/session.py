@@ -189,7 +189,8 @@ class Session:
                     _append_content(message, "\n" + self.gepa.config.slots["tool_error_recovery"])
         if not self.messages:
             self.messages.extend(deepcopy(raw))
-        self.tools = req["tools"] + (SSB_TOOLS if self.ssb else [])
+        raw_tools = req["tools"] + (SSB_TOOLS if self.ssb else [])
+        self.tools = self.gepa.apply_tools(raw_tools) if self.gepa else raw_tools
         if self.gepa:
             completed = [key for key in self.admitted if key not in self.format_errors]
             self.gepa.before_prepare(raw, completed_ids=completed)
@@ -206,9 +207,10 @@ class Session:
             raise ContextWindowExceededError("CodeBuddy outbound request exceeds declared input limit")
         self.reserve()
         self.requests.append(self.pipeline.request_record(raw, outbound, False, size))
-        for extension in (self.gepa, self.skill):
-            if extension:
-                extension.audit(outbound)
+        if self.gepa:
+            self.gepa.audit(outbound, tools=self.tools)
+        if self.skill:
+            self.skill.audit(outbound)
         if self.smoke:
             call = next(self.smoke_calls, None)
             if call:

@@ -353,3 +353,55 @@ def test_second_batch_budget_shortage_keeps_parent(tmp_path):
     assert best == C0
     event = json.loads((tmp_path / "search_state.json").read_text())["rounds"][0]
     assert event["status"] == "insufficient_evidence"
+
+
+def test_tool_slot_mutation_context_merge_and_frozen_slots(tmp_path):
+    from gepa import SlotSpec, tool_slot_name
+    from gepa.types import SPECS
+
+    bash_slot = tool_slot_name("bash")
+    view_slot = tool_slot_name("view_xlsx")
+    tool_ctx = {"tool_name": "view_xlsx", "mode": "append", "base_description": "view", "parameters": {"file_path": {"type": "string", "required": True}}}
+    frozen_specs = tuple(
+        SlotSpec(s.name, s.max_chars, editable=False) for s in SPECS
+    ) + (
+        SlotSpec(bash_slot, 1200, allow_empty=True, editable=True, context={"tool_name": "bash", "mode": "append"}),
+        SlotSpec(view_slot, 1200, allow_empty=True, editable=True, context=tool_ctx),
+    )
+    c0 = Candidate("c0", dict.fromkeys(SLOT_NAMES, "x") | {bash_slot: "", view_slot: ""})
+    assert validate(dict(c0.slots, system_role="edited"), frozen_specs, parent=c0, target_slots=["system_role"]) == (
+        False,
+        "frozen slot edited in system_role",
+    )
+
+    seen_requests = []
+
+    def reflect(prompt):
+        req = json.loads(prompt)
+        seen_requests.append(req)
+        key = next(iter(req["slots"]))
+        if key == view_slot:
+            assert set(req["tool_context"]) == {view_slot}
+            return json.dumps({view_slot: "Check sheet names first."})
+        assert "tool_context" not in req
+        return json.dumps({key: "Verify exit codes."})
+
+    rollout = TaskRollout(
+        EvalScore("t", "completed", 0, 0, 0, exposed_slots=("system_role", view_slot)),
+        instruction="check workbook",
+    )
+    attempts = []
+    child = ReflectiveMutator(reflect, specs=frozen_specs).propose(c0, [rollout], 1, Random(0), attempts)
+    assert child is not None and child.updated_slots == (view_slot,)
+    assert len(seen_requests) == 1 and seen_requests[0]["tool_context"][view_slot] == tool_ctx
+
+    archive = ParetoArchive()
+    archive.add(c0, [EvalScore("x", "completed", 0, 0, 0), EvalScore("y", "completed", 0, 0, 0)])
+    left = Candidate("c1", dict(c0.slots, **{bash_slot: "Quote paths."}), ("c0",), generation=1)
+    right = Candidate("c2", dict(c0.slots, **{view_slot: "Inspect sheets."}), ("c0",), generation=2)
+    archive.add(left, [EvalScore("x", "completed", 1, 1, 1), EvalScore("y", "completed", 0, 0, 0)])
+    archive.add(right, [EvalScore("x", "completed", 0, 0, 0), EvalScore("y", "completed", 1, 1, 1)])
+    merged = SystemAwareMerger(slot_names=(bash_slot, view_slot)).propose(archive, 3, set())
+    assert merged is not None
+    assert merged.slots[bash_slot] == "Quote paths." and merged.slots[view_slot] == "Inspect sheets."
+    assert merged.slots["system_role"] == "x"

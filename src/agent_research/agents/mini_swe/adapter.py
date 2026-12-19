@@ -4,6 +4,7 @@ Package import (agents/mini_swe/__init__.py) has already pointed upstream's impo
 config/cache at .cache/ before minisweagent or litellm are imported here.
 """
 
+from copy import deepcopy
 from pathlib import Path
 import time  # noqa: F401  (tests patch time.monotonic through this module)
 
@@ -99,6 +100,16 @@ class MiniSweAdapter:
     def resolve_request_config(self):
         return resolve_request_config(self.config.get("model"))
 
+    def discover_tools(self, *, smoke: bool = False):
+        del smoke
+        from minisweagent.models.litellm_model import BASH_TOOL
+
+        if extension_options(self.config, "ssb-tools") is not None:
+            from agent_research.tools.spreadsheet import tool_schemas
+
+            return tool_schemas(BASH_TOOL)
+        return [deepcopy(BASH_TOOL)]
+
     def metrics(self, data):
         return chat_trajectory_metrics(data)
 
@@ -130,6 +141,7 @@ class MiniSweAdapter:
         composed = (
             context_options is not None
             or ssb_tools
+            or gepa is not None
             or skillopt is not None
             or "next_step_template" in prompts
             or "format_error_template" in prompts

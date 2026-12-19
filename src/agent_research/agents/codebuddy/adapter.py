@@ -1,5 +1,6 @@
 """Run the pinned external loop locally or through the task container's private stdio."""
 from collections import deque
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from uuid import uuid4
 
@@ -24,6 +26,91 @@ from .manifest import MANIFEST
 from .session import Session
 
 ARCHIVE_SHA256 = "f7495519d831df6292121c5d1b9256c60350256e7aef605a379dfb08953004b4"
+
+_SMOKE_NATIVE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "Bash",
+            "description": "Execute a bash command in the working directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to execute."},
+                    "description": {"type": "string", "description": "Short summary of the command."},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Read",
+            "description": "Read the contents of a file.",
+            "parameters": {
+                "type": "object",
+                "properties": {"file_path": {"type": "string", "description": "Path to the file to read."}},
+                "required": ["file_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Write",
+            "description": "Write contents to a file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "Path to the file to write."},
+                    "content": {"type": "string", "description": "Content to write."},
+                },
+                "required": ["file_path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Edit",
+            "description": "Edit an existing file by replacing text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "Path to the file to edit."},
+                    "old_string": {"type": "string", "description": "Text to replace."},
+                    "new_string": {"type": "string", "description": "Replacement text."},
+                },
+                "required": ["file_path", "old_string", "new_string"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Glob",
+            "description": "Find files matching a glob pattern.",
+            "parameters": {
+                "type": "object",
+                "properties": {"pattern": {"type": "string", "description": "Glob pattern to match."}},
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Grep",
+            "description": "Search file contents with a regular expression.",
+            "parameters": {
+                "type": "object",
+                "properties": {"pattern": {"type": "string", "description": "Regular expression pattern."}},
+                "required": ["pattern"],
+            },
+        },
+    },
+]
 
 
 def _file_sha256(path: Path) -> str:
@@ -50,6 +137,106 @@ class CodeBuddyAdapter:
 
     def resolve_request_config(self):
         return llm.resolve_request_config(self.config["model"])
+
+    def discover_tools(self, *, smoke: bool = False):
+        ssb = extension_options(self.config, "ssb-tools") is not None
+        if smoke:
+            tools = deepcopy(_SMOKE_NATIVE_TOOLS)
+            if ssb:
+                from agent_research.tools.spreadsheet import SSB_TOOLS
+
+                tools.extend(deepcopy(SSB_TOOLS))
+            return tools
+        gepa_opt = extension_options(self.config, "gepa_context") or {}
+        tool_cfg = gepa_opt.get("tool_descriptions") if isinstance(gepa_opt, dict) else None
+        catalog_path = tool_cfg.get("catalog_path") if isinstance(tool_cfg, dict) else None
+        if catalog_path:
+            resolved_catalog = Path(catalog_path).expanduser()
+            if resolved_catalog.is_file():
+                from agent_research.optimizations.gepa_context.tools import catalog_to_openai_tools
+
+                return catalog_to_openai_tools(json.loads(resolved_catalog.read_text()))
+        return self._probe_cli_tools(ssb=ssb)
+
+    def _probe_cli_tools(self, *, ssb: bool):
+        with tempfile.TemporaryDirectory(prefix="codebuddy-probe-") as probe_dir:
+            if self.container_command is not None:
+                cmd, cli = self.container_command
+                cwd = ROOT
+            else:
+                cli = os.environ.get("CODEBUDDY_BIN") or shutil.which("codebuddy") or str(
+                    ROOT / ".cache/codebuddy-2.109.3/package/bin/codebuddy"
+                )
+                if not Path(cli).is_file() and not shutil.which(cli):
+                    raise FileNotFoundError(
+                        f"CodeBuddy CLI not found at {cli}; set CODEBUDDY_BIN or configure "
+                        "gepa_context.tool_descriptions.catalog_path"
+                    )
+                cmd = [sys.executable, str(Path(__file__).with_name("worker.py"))]
+                cwd = Path(probe_dir)
+            spec = {
+                "cli": cli,
+                "task": "Inspect available tools.",
+                "system": "Tool discovery probe.",
+                "steps": 1,
+                "input": 32768,
+                "output": 1024,
+                "wall": 30,
+                "command_timeout": 10,
+            }
+            raw_tools = None
+            stderr_tail = deque(maxlen=64)
+            with subprocess.Popen(
+                cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
+            ) as proc:
+                def drain_stderr():
+                    if proc.stderr is None:
+                        return
+                    for err_line in proc.stderr:
+                        stderr_tail.append(err_line)
+
+                stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+                stderr_thread.start()
+                try:
+                    assert proc.stdin is not None and proc.stdout is not None
+                    proc.stdin.write(json.dumps(spec) + "\n")
+                    proc.stdin.flush()
+                    for line in proc.stdout:
+                        frame = json.loads(line)
+                        kind = frame.get("kind")
+                        if kind == "request":
+                            raw_tools = frame["value"]["request"].get("tools")
+                            proc.stdin.write(json.dumps({"stop": True}) + "\n")
+                            proc.stdin.flush()
+                            break
+                        if kind == "done":
+                            break
+                finally:
+                    if proc.stdin is not None:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                    if proc.poll() is None:
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                proc.kill()
+                                proc.wait()
+                    stderr_thread.join(timeout=1)
+            if not isinstance(raw_tools, list) or not raw_tools:
+                tail = "".join(stderr_tail)[-2048:].strip()
+                detail = f": {tail}" if tail else ""
+                raise RuntimeError(f"CodeBuddy tool discovery probe did not capture any tools{detail}")
+            if ssb:
+                from agent_research.tools.spreadsheet import SSB_TOOLS
+
+                raw_tools = [*raw_tools, *deepcopy(SSB_TOOLS)]
+            return raw_tools
 
     async def setup_harbor(self, environment):
         if not hasattr(environment, "_run_docker_compose_command"):

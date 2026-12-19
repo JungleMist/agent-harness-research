@@ -303,8 +303,11 @@ class GepaEngine:
                     event = read(pending)
                     child = Candidate.load(event["child"]) if "child" in event else None
                 else:
+                    editable = [spec.name for spec in self.mutator.specs if spec.editable]
                     child = (
-                        SystemAwareMerger().propose(archive, n, tried) if self.merge and n % 3 == 0 else None
+                        SystemAwareMerger(slot_names=editable).propose(archive, n, tried)
+                        if self.merge and n % 3 == 0
+                        else None
                     )
                     if child is None:
                         evidence = cache.evaluate(parent, batch, "train")

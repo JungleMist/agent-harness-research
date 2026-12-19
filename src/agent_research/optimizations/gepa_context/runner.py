@@ -6,7 +6,7 @@ import re
 import time
 
 from gepa.engine import BudgetReached, read, save
-from gepa.types import SLOT_NAMES, Candidate, EvalScore, TaskRollout, digest
+from gepa.types import SLOT_NAMES, Candidate, EvalScore, TaskRollout, digest, is_tool_slot
 
 from agent_research.optimizations.rollout import reject_context_overflow, summarize_action as _action
 
@@ -68,7 +68,9 @@ class ReflectorTransport:
         started = time.monotonic()
         if self.smoke:
             slots = json.loads(prompt)["slots"]
-            reply = json.dumps({k: v + " Verify the result." for k, v in slots.items()})
+            reply = json.dumps(
+                {k: (v + " Verify the result." if v else "Verify the result.") for k, v in slots.items()}
+            )
             entry = dict(
                 cost=0.0, engineering_smoke=True, request_index=len(self.calls) + 1,
                 latency_seconds=time.monotonic() - started, stop_reason="engineering_smoke",
@@ -132,7 +134,12 @@ def summary_record(dataset, output, item, category):
     reject_context_overflow(item, native, trial_result)
     context = trace_info.get("context_management", {})
     log = trace_info.get("gepa_context", {}).get("exposure_log", [])
-    exposed = tuple(k for k in SLOT_NAMES if any(row["slots"][k]["exposed"] for row in log))
+    seen_slots = list(SLOT_NAMES) + sorted(
+        {k for row in log for k in row.get("slots", {}) if k not in SLOT_NAMES}
+    )
+    exposed = tuple(
+        k for k in seen_slots if any(row.get("slots", {}).get(k, {}).get("exposed") for row in log)
+    )
     metrics = item["metrics"]
     rewards = (item["rewards"] or {}) if item["status"] == "completed" else {}
     verdict = _trace(list(trial_path.glob("jobs/*/*/verifier/result.json")))
@@ -288,6 +295,9 @@ class HarborGepaEvaluator:
             for t in task_ids:
                 v = int(digest([seed, t, candidate.sha256])[:8], 16) / 2**32
                 reward = float(v > 0.75)
+                smoke_exposed = ("system_role", "task_framing") + tuple(
+                    k for k in sorted(candidate.slots) if is_tool_slot(k)
+                )
                 score = EvalScore(
                     t,
                     "completed",
@@ -299,7 +309,7 @@ class HarborGepaEvaluator:
                     10,
                     0.01,
                     0.0,
-                    ("system_role", "task_framing"),
+                    smoke_exposed,
                     target_style_preservation=1.0 if reward else v,
                     outcome_category="strict_pass" if reward else "wrong_result",
                 )

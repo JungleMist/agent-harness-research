@@ -13,12 +13,18 @@ from agent_research.optimizations.context_management import (
 from agent_research.prompts import render_observations
 from agent_research.tools.function_calls import ParseError, parse_function_call
 
+from gepa.types import is_tool_slot, parse_tool_slot
+
 from .injection import GepaContextRuntime
 from .manifest import SEED
 
 
-def replay(prompts, slots, trigger):
-    runtime = GepaContextRuntime({"slots": slots, "trigger": trigger})
+def replay(prompts, slots, trigger, *, tools=None, tool_descriptions=None, optimize_context_slots=True):
+    options = {"slots": slots, "trigger": trigger, "optimize_context_slots": optimize_context_slots}
+    if tool_descriptions is not None:
+        options["tool_descriptions"] = tool_descriptions
+    runtime = GepaContextRuntime(options)
+    effective_tools = runtime.apply_tools(list(tools)) if tools is not None else None
     templates = runtime.templates(prompts)
     variables = dict(
         instruction="Edit the target.", spreadsheet_path="/input.xlsx", output_path="/output.xlsx"
@@ -38,7 +44,7 @@ def replay(prompts, slots, trigger):
 
     def request():
         runtime.before_prepare(history)
-        runtime.audit(api_messages(runtime.outbound(pipeline.prepare(history))))
+        runtime.audit(api_messages(runtime.outbound(pipeline.prepare(history))), tools=effective_tools)
 
     request()
     for i, (tool, rc) in enumerate((("view_xlsx", 0), ("bash", 1), ("bash", 0), ("bash", 0), ("bash", 0))):
@@ -66,9 +72,24 @@ def replay(prompts, slots, trigger):
     return runtime.log
 
 
-def run_canary_check(prompts, trigger, slots=None):
+def run_canary_check(
+    prompts,
+    trigger,
+    slots=None,
+    *,
+    tools=None,
+    tool_descriptions=None,
+    optimize_context_slots=True,
+):
     slots = dict(slots or SEED)
-    baseline = replay(prompts, slots, trigger)
+    baseline = replay(
+        prompts,
+        slots,
+        trigger,
+        tools=tools,
+        tool_descriptions=tool_descriptions,
+        optimize_context_slots=optimize_context_slots,
+    )
     result = {}
     scheduled = {
         "system_role": list(range(1, 8)),
@@ -80,25 +101,66 @@ def run_canary_check(prompts, trigger, slots=None):
         ],
     }
     for slot in slots:
-        changed = replay(prompts, slots | {slot: f"__GEPA_CANARY_{slot.upper()}__"}, trigger)
         expected = [r["call_index"] for r in baseline if r["slots"][slot]["exposed"]]
-        actual = [
-            a["call_index"]
-            for a, b in zip(baseline, changed, strict=True)
-            if a["messages_sha256"] != b["messages_sha256"]
-        ]
-        if (
-            actual != scheduled[slot]
-            or actual != expected
-            or (not actual and not (slot == "turn_state_reminder" and trigger == "disabled"))
-        ):
-            raise ValueError(f"Canary {slot}: expected {expected}, observed {actual}")
+        if is_tool_slot(slot):
+            tool_name = parse_tool_slot(slot)
+            assert tool_name is not None
+            changed = replay(
+                prompts,
+                slots | {slot: f"__GEPA_CANARY_TOOL_{tool_name.upper()}__"},
+                trigger,
+                tools=tools,
+                tool_descriptions=tool_descriptions,
+                optimize_context_slots=optimize_context_slots,
+            )
+            actual = [
+                a["call_index"]
+                for a, b in zip(baseline, changed, strict=True)
+                if a.get("tools_sha256") != b.get("tools_sha256")
+            ]
+            msg_changed = [
+                a["call_index"]
+                for a, b in zip(baseline, changed, strict=True)
+                if a["messages_sha256"] != b["messages_sha256"]
+            ]
+            if msg_changed:
+                raise ValueError(f"Canary {slot} polluted message channel on calls {msg_changed}")
+            if actual != list(range(1, 8)) or actual != expected:
+                raise ValueError(f"Canary {slot}: expected {expected}, observed {actual}")
+        else:
+            changed = replay(
+                prompts,
+                slots | {slot: f"__GEPA_CANARY_{slot.upper()}__"},
+                trigger,
+                tools=tools,
+                tool_descriptions=tool_descriptions,
+                optimize_context_slots=optimize_context_slots,
+            )
+            actual = [
+                a["call_index"]
+                for a, b in zip(baseline, changed, strict=True)
+                if a["messages_sha256"] != b["messages_sha256"]
+            ]
+            tools_changed = [
+                a["call_index"]
+                for a, b in zip(baseline, changed, strict=True)
+                if a.get("tools_sha256") != b.get("tools_sha256")
+            ]
+            if tools_changed:
+                raise ValueError(f"Canary {slot} altered tools_sha256 on calls {tools_changed}")
+            if (
+                actual != scheduled[slot]
+                or actual != expected
+                or (not actual and not (slot == "turn_state_reminder" and trigger == "disabled"))
+            ):
+                raise ValueError(f"Canary {slot}: expected {expected}, observed {actual}")
         result[slot] = actual
     return {"changed_calls": result, "exposure_log": baseline}
 
 
-def baseline_admission(scores, *, smoke=False):
+def baseline_admission(scores, *, smoke=False, required_slots=None):
     eligible = [score for score in scores if score.search_key is not None]
+    required = {"system_role", "task_framing"} if required_slots is None else set(required_slots)
     return dict(
         measurable_tasks=len(eligible),
         reminder_exposed_tasks=sum("turn_state_reminder" in s.exposed_slots for s in eligible),
@@ -107,7 +169,7 @@ def baseline_admission(scores, *, smoke=False):
             s.model_responded
             and s.exit_status
             and s.delivery != "unknown"
-            and {"system_role", "task_framing"} <= set(s.exposed_slots)
+            and required <= set(s.exposed_slots)
             for s in eligible
         ),
     )

@@ -1,4 +1,5 @@
 """micro adapter: compose sockets from the selected config and run the micro loop."""
+from copy import deepcopy
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -44,6 +45,14 @@ class MicroAdapter:
 
     def resolve_request_config(self):
         return resolve_request_config(self.config.get("model"))
+
+    def discover_tools(self, *, smoke: bool = False):
+        del smoke
+        if extension_options(self.config, "ssb-tools") is not None:
+            from agent_research.tools.spreadsheet import tool_schemas
+
+            return tool_schemas(PLAIN_BASH_TOOL)
+        return [deepcopy(PLAIN_BASH_TOOL)]
 
     def metrics(self, data):
         return chat_trajectory_metrics(data)
@@ -96,12 +105,14 @@ class MicroAdapter:
                         options.get("wall_time_limit_seconds", 0), exit_reasons=context_options is not None)
         timeout = self.config["agent"].get("command_timeout_seconds")
         base = executor or LocalExecutor(cwd=workdir, **({"timeout": timeout} if timeout else {}))
-        tools = [PLAIN_BASH_TOOL]
+        tools = [deepcopy(PLAIN_BASH_TOOL)]
         env_class = ExecutionEnvironment
         if ssb_tools:
             from agent_research.tools.spreadsheet import SpreadsheetExecution, tool_schemas
             tools = tool_schemas(PLAIN_BASH_TOOL)
             env_class = SpreadsheetExecution
+        if gepa:
+            tools = gepa.apply_tools(tools)
         env = env_class(base, timeout_template=prompts.get("command_cancelled_timeout_template", DEFAULT_TIMEOUT_TEMPLATE),
                         archive_observations=archive_observations)
         if smoke:

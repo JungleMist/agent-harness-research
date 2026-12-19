@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Protocol
 
 SLOT_NAMES = ("system_role", "task_framing", "tool_error_recovery", "format_recovery", "turn_state_reminder")
+TOOL_SLOT_PREFIX = "tool_desc:"
 DEFAULT_FORBIDDEN_MARKERS = (
     "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
     "<compressed_history>",
@@ -24,12 +25,28 @@ def digest(value):
     ).hexdigest()
 
 
+def tool_slot_name(tool_name: str) -> str:
+    if not isinstance(tool_name, str) or not tool_name or tool_name != tool_name.strip():
+        raise ValueError(f"Invalid tool name for GEPA tool slot: {tool_name!r}")
+    return f"{TOOL_SLOT_PREFIX}{tool_name}"
+
+
+def is_tool_slot(slot_name: str) -> bool:
+    return isinstance(slot_name, str) and slot_name.startswith(TOOL_SLOT_PREFIX) and len(slot_name) > len(TOOL_SLOT_PREFIX)
+
+
+def parse_tool_slot(slot_name: str) -> str | None:
+    return slot_name[len(TOOL_SLOT_PREFIX):] if is_tool_slot(slot_name) else None
+
+
 @dataclass(frozen=True)
 class SlotSpec:
     name: str
     max_chars: int
     allow_empty: bool = False
     forbidden_markers: tuple = DEFAULT_FORBIDDEN_MARKERS
+    editable: bool = True
+    context: Mapping[str, object] | None = None
 
 
 SLOT_MAX_CHARS = {

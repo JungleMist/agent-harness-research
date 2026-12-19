@@ -108,7 +108,7 @@ class NoContext:
         if self.gepa:
             self.gepa.before_prepare(history)
             history = self.gepa.outbound(history)
-            self.gepa.audit(api_messages(history))
+            self.gepa.audit(api_messages(history), tools=transport.tools)
         if self.skillopt:
             self.skillopt.before_prepare(history)
             history = self.skillopt.outbound(history)
@@ -197,7 +197,7 @@ class ManagedContext:
             outbound = self.gepa.outbound(current) if self.gepa else current
             outbound = self.skillopt.outbound(outbound) if self.skillopt else outbound
             if self.gepa:
-                self.gepa.audit(api_messages(outbound))
+                self.gepa.audit(api_messages(outbound), tools=transport.tools)
             if self.skillopt:
                 self.skillopt.audit(api_messages(outbound))
             self.context_requests.append(self.pipeline.request_record(current, api_messages(outbound), bool(attempt),
