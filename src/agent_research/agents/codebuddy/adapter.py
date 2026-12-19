@@ -15,7 +15,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from jinja2 import StrictUndefined, Template
 
-from agent_research.agents.base import StopDecision
+from agent_research.agents.base import ExitStatus, StopDecision
 from agent_research.common import llm
 from agent_research.common.config import compose_config, extension_options
 from agent_research.common.paths import ROOT
@@ -128,6 +128,7 @@ class CodeBuddyAdapter:
         output.parent.mkdir(parents=True, exist_ok=True)
         failure = None
         done = False
+        stdin_closed = False
         try:
             with output.with_suffix(".events.jsonl").open("w") as events, subprocess.Popen(
                 cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
@@ -159,8 +160,18 @@ class CodeBuddyAdapter:
                             except Exception as exc:
                                 failure = exc
                                 reply = {"stop": True}
-                            proc.stdin.write(json.dumps(reply) + "\n")
-                            proc.stdin.flush()
+                            try:
+                                proc.stdin.write(json.dumps(reply) + "\n")
+                                proc.stdin.flush()
+                            except (BrokenPipeError, OSError):
+                                # The CLI/worker closed its input while this request was pending
+                                # (for example the CLI's own request timeout fired). Keep the
+                                # partial trajectory and end as a graded time-out if the session
+                                # had not already chosen a status.
+                                if failure is None and session.status is None:
+                                    session.status = ExitStatus.TIME_EXCEEDED.value
+                                stdin_closed = True
+                                break
                         elif kind == "done":
                             done = True
                             if failure is None:
@@ -169,7 +180,8 @@ class CodeBuddyAdapter:
                         raise failure
                     rc = proc.wait()
                     stderr_thread.join(timeout=1)
-                    if rc or not done:
+                    incomplete_timeout = stdin_closed and session.status == ExitStatus.TIME_EXCEEDED.value
+                    if (rc or not done) and not incomplete_timeout:
                         tail = "".join(stderr_tail)[-4096:].strip()
                         detail = f": {tail}" if tail else ""
                         raise RuntimeError(f"CodeBuddy worker exited without a complete exchange (code={rc}){detail}")

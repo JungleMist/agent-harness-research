@@ -53,6 +53,21 @@ def test_request_is_clamped_to_remaining_task_budget(monkeypatch):
     assert len(timeouts) == 1
 
 
+def test_per_request_limit_caps_retries_and_wait_clamps(monkeypatch):
+    from agent_research.common import llm
+    now = [100.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: now[0])
+    policy = llm.RequestPolicy({"retries": 5, "min_wait": 0, "max_wait": 0}, per_request_limit=10)
+    timeouts = []
+    def send(seconds):
+        timeouts.append(seconds)
+        now[0] += 6
+        raise timeout()
+    with pytest.raises(llm.DeadlineExceeded, match="per-request"):
+        policy.call(send, 300)
+    assert timeouts == [10, 4]
+
+
 def test_permanent_errors_are_not_retried(monkeypatch):
     calls=[]
     def query(self, messages, **kwargs):

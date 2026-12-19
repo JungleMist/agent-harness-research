@@ -179,6 +179,31 @@ def test_session_event_timed_out_and_settle_error_no_duplicates():
     assert [m["tool_call_id"] for m in session.messages] == ["t1", "t2"]
 
 
+def test_worker_ignores_non_json_stdout_lines():
+    from agent_research.agents.codebuddy.worker import parse_stream_line
+    assert parse_stream_line("可能正确编码: gbk", "secret") is None
+    assert parse_stream_line('{"type": "assistant", "text": "secret"}', "secret") == {
+        "type": "assistant", "text": "[redacted]"}
+
+
+def test_session_deadline_exceeded_becomes_time_exceeded(monkeypatch):
+    from agent_research.agents.base import ExitStatus, StopDecision
+    from agent_research.agents.codebuddy.session import MODEL_REQUEST_LIMIT_SECONDS
+    from agent_research.common.llm import DeadlineExceeded
+
+    adapter = load_adapter(ROOT / "configs/agents/codebuddy.yaml")
+    session = Session(adapter, "task", {"name": "openai/test", "api_key": None, "base_url": None}, False, 5)
+    assert session.transport.policy.per_request_limit == MODEL_REQUEST_LIMIT_SECONDS < 600
+    monkeypatch.setattr(session, "count", lambda messages: 10)
+    def fail(*args, **kwargs):
+        raise DeadlineExceeded("TimeExceeded during model request/retry")
+    monkeypatch.setattr(session.transport, "request", fail)
+    with pytest.raises(StopDecision) as stop:
+        session.request({"outcomes": {}, "request": {"model": "trial", "tools": [], "messages": [
+            {"role": "system", "content": "sys"}, {"role": "user", "content": "usr"}]}})
+    assert stop.value.status is ExitStatus.TIME_EXCEEDED
+
+
 def test_setup_harbor_resolves_archive_validates_arch_and_digest(tmp_path, monkeypatch):
     adapter = load_adapter(ROOT / "configs/agents/codebuddy.yaml")
     bad_archive = tmp_path / "bad.tgz"

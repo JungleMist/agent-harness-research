@@ -23,6 +23,10 @@ from agent_research.prompts.spreadsheetbench import task_context
 from agent_research.tools.spreadsheet import SSB_TOOLS
 from .events import BatchLedger, PARALLEL_POLICY
 
+# CodeBuddy CLI 2.109.3's OpenAI client defaults to a 600s HTTP timeout and exits when it
+# fires. Stop one model request (including retries) cleanly before the CLI can abandon it.
+MODEL_REQUEST_LIMIT_SECONDS = 540
+
 
 def _append_content(message: dict, suffix: str) -> None:
     content = message.get("content")
@@ -110,7 +114,8 @@ class Session:
             kwargs["api_base"] = model["base_url"]
         self.transport = llm.ChatTransport(model_name=self.model, model_kwargs=kwargs, api_key=model["api_key"],
             retry_config=policy["retry"], cost_tracking=adapter.resolve_cost_tracking(model["base_url"]),
-            wall_time_limit=self.config["agent"].get("wall_time_limit_seconds", 0), max_output_tokens=self.output)
+            wall_time_limit=self.config["agent"].get("wall_time_limit_seconds", 0), max_output_tokens=self.output,
+            per_request_limit=MODEL_REQUEST_LIMIT_SECONDS)
         self.pipeline = ContextPipeline(last_n=opts.last_n_observations, compaction=opts.context_compaction,
             max_input_tokens=self.input, count_tokens=self.count, summarize=self.summarize,
             logger=logging.getLogger(__name__), observation_truncation=opts.observation_truncation,
@@ -195,30 +200,33 @@ class Session:
             self.gepa.before_prepare(raw, completed_ids=completed)
         if self.skill:
             self.skill.before_prepare(raw)
-        prepared = self.pipeline.prepare(raw)
-        if self.gepa:
-            prepared = self.gepa.outbound(prepared)
-        if self.skill:
-            prepared = self.skill.outbound(prepared)
-        outbound = llm.api_messages(prepared)
-        size = self.count(outbound)
-        if size > self.input:
-            raise ContextWindowExceededError("CodeBuddy outbound request exceeds declared input limit")
-        self.reserve()
-        self.requests.append(self.pipeline.request_record(raw, outbound, False, size))
-        for extension in (self.gepa, self.skill):
-            if extension:
-                extension.audit(outbound)
-        if self.smoke:
-            call = next(self.smoke_calls, None)
-            if call:
-                name, args = call
-                args = resolve_smoke_call(name, args, raw)
-                response = scripted_response(self.model, call=(name, args), call_id=str(uuid4()))
+        try:
+            prepared = self.pipeline.prepare(raw)
+            if self.gepa:
+                prepared = self.gepa.outbound(prepared)
+            if self.skill:
+                prepared = self.skill.outbound(prepared)
+            outbound = llm.api_messages(prepared)
+            size = self.count(outbound)
+            if size > self.input:
+                raise ContextWindowExceededError("CodeBuddy outbound request exceeds declared input limit")
+            self.reserve()
+            self.requests.append(self.pipeline.request_record(raw, outbound, False, size))
+            for extension in (self.gepa, self.skill):
+                if extension:
+                    extension.audit(outbound)
+            if self.smoke:
+                call = next(self.smoke_calls, None)
+                if call:
+                    name, args = call
+                    args = resolve_smoke_call(name, args, raw)
+                    response = scripted_response(self.model, call=(name, args), call_id=str(uuid4()))
+                else:
+                    response = scripted_response(self.model, summary=True, content="Finished")
             else:
-                response = scripted_response(self.model, summary=True, content="Finished")
-        else:
-            response = self.transport.request(outbound, tools=self.tools)
+                response = self.transport.request(outbound, tools=self.tools)
+        except llm.DeadlineExceeded as error:
+            raise StopDecision(ExitStatus.TIME_EXCEEDED, reason=str(error)) from None
         self.charge(response)
         body = response.model_dump(exclude_none=True)
         msg = body["choices"][0]["message"]

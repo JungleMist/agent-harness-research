@@ -21,6 +21,19 @@ def emit(kind, value):
         print(json.dumps({"kind": kind, "value": value}), flush=True)
 
 
+def parse_stream_line(line, secret):
+    """Parse one CLI stdout line as an event; ignore non-JSON noise lines."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    try:
+        # A CLI event may echo its model configuration. Remove trial credentials here.
+        return json.loads(stripped.replace(secret, "[redacted]"))
+    except json.JSONDecodeError:
+        print(f"Ignoring non-JSON CodeBuddy stdout line: {stripped[:200]!r}", file=sys.stderr, flush=True)
+        return None
+
+
 def record_hook(directory):
     record = json.load(sys.stdin)
     # Store only terminal outcome metadata, in separate files for parallel completions.
@@ -161,19 +174,16 @@ def run(options):
                         stderr_tail.append(err_line.replace(secret, "[redacted]"))
                 stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
                 stderr_thread.start()
-                timer = threading.Timer(options["wall"], terminate) if options["wall"] else None
+                # The host enforces the wall budget and sends a clean stop over stdin; keep
+                # this process-local timer as a backstop so it cannot race that exchange.
+                timer = threading.Timer(options["wall"] + 30, terminate) if options["wall"] else None
                 if timer:
                     timer.start()
                 try:
                     for line in proc.stdout:
-                        stripped = line.strip()
-                        if not stripped:
+                        event = parse_stream_line(line, secret)
+                        if event is None:
                             continue
-                        try:
-                            event = json.loads(stripped.replace(secret, "[redacted]"))
-                        except json.JSONDecodeError as exc:
-                            raise ValueError(f"Invalid CodeBuddy stream JSON: {stripped[:200]!r}") from exc
-                        # A CLI event may echo its model configuration. Remove trial credentials here.
                         emit("event", event)
                     code = proc.wait()
                     stderr_thread.join(timeout=1)

@@ -45,6 +45,12 @@ docker run --rm --network none \
 
 已决定接受 `after_released_batch` 策略：保留 CodeBuddy 原生单响应并发工具执行，由宿主端 `BatchLedger` 按模型声明顺序统计连续 Bash 超时；一旦连续超时达到 3 次，在该批工具全部结算后、下一次模型请求前终止运行并置为 `TimeExceeded`（见 `src/agent_research/agents/codebuddy/events.py` 中的 `PARALLEL_POLICY` 与 `src/agent_research/agents/codebuddy/manifest.py` 中的 `MANIFEST.limits`）。该行为作为 `codebuddy` harness 的固定基础语义，在所有处理组与对照组之间保持一致。
 
+### 时间预算与单请求上限（2026-12-16）
+
+CodeBuddy CLI 2.109.3 的 OpenAI 客户端内置 600 秒单请求 HTTP 超时，超时后 CLI 进程会退出。因此 `agents/codebuddy/session.py` 将单次模型请求（含重试与等待）限制为 540 秒，并把 `DeadlineExceeded`（包括任务墙钟到期与单请求上限到期）转换为 `StopDecision(TimeExceeded)`：宿主向 worker 发送 stop，运行以可评分的 `TimeExceeded` 结束并执行 verifier，而不是抛出 Harbor trial 异常。worker 的本地墙钟计时器延后 30 秒作为后备，避免与宿主的停止握手竞争；若 worker 在请求仍在处理时关闭 stdin，适配器保留已保存的部分轨迹并以 `TimeExceeded` 结束。control 与 RSI 两流使用相同的 harness 语义。
+
+此外，CLI 的 `stream-json` 输出偶尔混入非 JSON 行（如 `可能正确编码: gbk`）；`agents/codebuddy/worker.py:parse_stream_line` 现将这类行写入 stderr 并跳过，而不是以退出码 1 终止整个 trial（此前导致约 1.7% 的历史基础设施错误，2026-12-14 报告已建议修复）。
+
 ## GEPA 和 SkillOpt
 
 从项目根目录执行。以下命令只检查任务划分与配置，不调用模型，不生成输出目录。将 `--dry-run` 换成 `--smoke` 可用合成评分走完优化、导出和留出评测流程。真实实验须移除这两个标志，使用独立的新输出目录。
