@@ -1,0 +1,36 @@
+agent_config: configs/agents/codebuddy_skillopt_qwen38-27b.yaml
+audit_tasks: 2
+environment_config: configs/environments/harbor_docker_submission.yaml
+h3_panel_size: 24
+model_config: configs/models/local_qwen38-27b-8000-safe.yaml
+optimizer:
+  model_config: configs/models/remote_deepseek_flash_optimizer.yaml
+  output_retries: 2
+ratios:
+- 0.35
+- 0.2
+- 0.45
+search_seeds:
+- 42
+seed_preset: weak
+shuffle_seed: 42
+train:
+  failure_only: false
+  learning_rate: 4
+  lr_scheduler: cosine
+  max_cost_usd: null
+  max_eval_calls: 12
+  max_rejected_history: 6
+  min_learning_rate: 2
+  num_epochs: 2
+  positive_criterion: binary_pass
+  pre_gate_on_train: false
+  reflect_minibatch_size: 2
+  steps_per_epoch: 1
+  train_batch_size: 4
+  use_meta_skill: true
+  use_protected_appendix: false
+  use_rejected_buffer: true
+  use_slow_update: true
+val_eval_limit: 2
+split_file: configs/splits/codebuddy_opt_formulas.json
