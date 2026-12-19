@@ -1,0 +1,20 @@
+# DeepSeek API optimizer profile (model id "deepseek-flash", DeepSeek-V4.1-Flash)
+# used as the fixed GEPA reflector / SkillOpt optimizer for CodeBuddy experiments.
+# thinking_style records the endpoint's native switch, but omitting model.thinking
+# leaves the endpoint default (reasoning enabled) in effect.
+model:
+  temperature: 0
+  top_p: 1
+  name: openai/deepseek-flash
+  base_url: ${DEEPSEEK_BASE_URL}
+  api_key: ${DEEPSEEK_API_KEY}
+  cost_tracking: ignore_errors
+  thinking_style: deepseek
+  request_timeout: 300
+  retry:
+    retries: 20
+    min_wait: 10
+    max_wait: 120
+
+  max_input_tokens: 256000
+  max_output_tokens: 16384

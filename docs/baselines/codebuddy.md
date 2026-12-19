@@ -75,3 +75,11 @@ RUN_DOCKER_TESTS=1 uv run --locked pytest -q tests/integration/test_codebuddy_op
 ```
 
 Docker 测试将实验生成的候选和技能经批量快照交给单题子进程，在 `debugging-01-02` 上查看工作簿、复制输入、确认输出并提交。测试检查工具返回码、工作簿交付、请求哈希、曝光和评分回读。脚本没有修复工作簿，二值评分为零符合预期。该验证不能推断真实模型的优化收益。
+
+### 2026-12-14 Qwen3.5-9B 上下文优化实验
+
+本轮固定任务模型为本地 `qwen3.5-9b`（`configs/models/local_qwen35-9b-256k-safe.yaml`，端口 8001），优化模型为 DeepSeek API `deepseek-flash`（`configs/models/remote_deepseek_flash_optimizer.yaml`）。实验配置为 `configs/experiments/{gepa,skillopt}_codebuddy_qwen9b.yaml` 及其 `_v1_{weak,standard,strong}.yaml` 变体，agent 配置为 `configs/agents/codebuddy_{gepa,skillopt}_qwen9b.yaml`（每任务 20 次模型调用、1200 秒墙钟；`context_management`（含 `last_n_observations: 3`、compaction 与 4096-token observation truncation）与 `ssb-tools` 常驻；GEPA 只运行 A 组）。GEPA 搜索预算为 2 候选 / 10 次任务评估（`val_eval_limit: 2`，`audit_tasks: 2`），SkillOpt 为 2 epoch × 1 step、训练批 4、反思小批 2、12 次任务评估预算（`val_eval_limit: 2`，`audit_tasks: 2`）。三套数据各使用冻结的 `configs/splits/codebuddy_opt_{v1,expanded,formulas}.json` 切分（沿用原训练/验证划分与 35/20/45 比例，测试评估面板各取 8/8/6 道、按工作簿簇分层；同一数据集的所有方法、种子共用同一清单）。数据集为 `spreadsheetbench-v1-subset`、`instructexcel-workbook-atomic-expanded`、`instructexcel-derived-formulas`，每种方法与数据集都运行 weak/standard/strong 三档初始种子。
+
+- SpreadsheetBench v1 提交可复用 Python 脚本而非工作簿；除通用工作簿种子外，新增 `gepa_swe_v1_{weak,standard,strong}.yaml` 与 `skillopt_swe_v1_{weak,standard,strong}.yaml`，保持相同的五槽/技能预算和弱中强指导层级，但任务契约改为 `python solve.py INPUT.xlsx OUTPUT.xlsx`。`prompts/spreadsheetbench.py:task_context` 同时解析 v1 的任务路径说明。
+- `spreadsheetbench-v1-subset` 与 `instructexcel-derived-formulas` 的 verifier 只输出二值 `reward`（v1 另含 `soft_restriction` 等诊断字段）。GEPA/SkillOpt 的 `summary_record` 对这些任务设置 `reward_only`，以二值 reward 作为搜索键并跳过连续指标门控；`SkillOpt` 的 `EvalScore`、分数聚合、拒绝缓冲与配对报告同步支持单元素搜索键。其他数据集行为不变。
+- 批量编排与只读分析入口为 `scripts/run_codebuddy_context_optimization.py`（按 cell 顺序执行 audit → search/train → evaluate）与 `scripts/analyze_codebuddy_context_optimization.py`（输出 JSON/CSV 与 Markdown，含簇 bootstrap 区间、精确 McNemar 检验、逐任务 token/轮次/工具调用与工具分布）。本轮结果与分析见 [CodeBuddy 上下文优化实验报告](../analysis/codebuddy-context-optimization-20261214.md)。
