@@ -90,10 +90,17 @@ def run(args):
     if previous and previous.get("score_order") != policy and any(output.glob("seed_*/**/train/*")):
         raise ValueError("Existing training used an earlier scoring protocol; use a new output directory")
 
-    split = (
-        read(output / "split_manifest.json")
-        if previous
-        else split_dataset(
+    split_source = getattr(args, "split_file", None) or (ROOT / cfg["split_file"] if cfg.get("split_file") else None)
+    if previous:
+        split = read(output / "split_manifest.json")
+    elif split_source is not None:
+        split = read(Path(split_source).expanduser().resolve())
+        for split_key in ("train", "val_active", "test"):
+            missing_tasks = [t for t in split.get(split_key, []) if not (dataset / t / "task.toml").is_file()]
+            if missing_tasks:
+                raise FileNotFoundError(f"Frozen split {split_key} missing tasks in {dataset}: {missing_tasks}")
+    else:
+        split = split_dataset(
             dataset,
             smoke=args.smoke,
             ratios=cfg["ratios"],
@@ -101,7 +108,6 @@ def run(args):
             val_eval_limit=cfg["val_eval_limit"],
             h3_panel_size=cfg.get("h3_panel_size", 24),
         )
-    )
 
     snapshots = output / "config_snapshot"
     agent_profile = snapshots / "agent.yaml" if previous else ROOT / cfg["agent_config"]
@@ -353,6 +359,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--phase", choices=("audit", "train", "search", "evaluate", "all"), default="all")
     p.add_argument("--seed-preset", choices=("weak", "standard", "strong"), default=None)
+    p.add_argument("--split-file", type=Path, default=None)
     p.add_argument("--initial-skill", type=Path, default=None, help="Optional initial Markdown skill file")
     p.add_argument("--workers", type=int, default=1)
     for option in ("dry-run", "smoke", "resume"):

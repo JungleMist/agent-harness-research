@@ -1,0 +1,237 @@
+{
+  "train": [
+    "ie-03472",
+    "ie-03473",
+    "ie-03474",
+    "ie-00099"
+  ],
+  "val": [
+    "ie-01940",
+    "ie-01941",
+    "ie-01942"
+  ],
+  "test": [
+    "ie-01570",
+    "ie-01571",
+    "ie-01572",
+    "ie-01573",
+    "ie-04005",
+    "ie-04008"
+  ],
+  "tasks": {
+    "ie-00099": {
+      "category": "formula",
+      "source_id": "ie-00099",
+      "sheet_names": [
+        "cvs"
+      ],
+      "workbook_sha256": "c1af52e186b499563eb48f617d79a8595ae5a293f144bf2eb3fa3fbc56dfab50",
+      "cluster_id": "ie-00099"
+    },
+    "ie-01570": {
+      "category": "formula",
+      "source_id": "ie-01570",
+      "sheet_names": [
+        "figure 9"
+      ],
+      "workbook_sha256": "c9f49ea497b7449fd843e4ba12f36587f2b849ca910c1f8021fa4df820243d05",
+      "cluster_id": "ie-01570"
+    },
+    "ie-01571": {
+      "category": "formula",
+      "source_id": "ie-01571",
+      "sheet_names": [
+        "figure 9"
+      ],
+      "workbook_sha256": "c9f49ea497b7449fd843e4ba12f36587f2b849ca910c1f8021fa4df820243d05",
+      "cluster_id": "ie-01570"
+    },
+    "ie-01572": {
+      "category": "formula",
+      "source_id": "ie-01572",
+      "sheet_names": [
+        "figure 9"
+      ],
+      "workbook_sha256": "c9f49ea497b7449fd843e4ba12f36587f2b849ca910c1f8021fa4df820243d05",
+      "cluster_id": "ie-01570"
+    },
+    "ie-01573": {
+      "category": "formula",
+      "source_id": "ie-01573",
+      "sheet_names": [
+        "figure 9"
+      ],
+      "workbook_sha256": "c9f49ea497b7449fd843e4ba12f36587f2b849ca910c1f8021fa4df820243d05",
+      "cluster_id": "ie-01570"
+    },
+    "ie-01940": {
+      "category": "formula",
+      "source_id": "ie-01940",
+      "sheet_names": [
+        "fig 1b",
+        "fig 1c",
+        "fig 1d",
+        "fig 1e"
+      ],
+      "workbook_sha256": "5faf8ac4819c131404962b5bd9fe8cd1bc543dd900543d78e29c2ee25ed1ffe0",
+      "cluster_id": "ie-01940"
+    },
+    "ie-01941": {
+      "category": "formula",
+      "source_id": "ie-01941",
+      "sheet_names": [
+        "fig 1b",
+        "fig 1c",
+        "fig 1d",
+        "fig 1e"
+      ],
+      "workbook_sha256": "5faf8ac4819c131404962b5bd9fe8cd1bc543dd900543d78e29c2ee25ed1ffe0",
+      "cluster_id": "ie-01940"
+    },
+    "ie-01942": {
+      "category": "formula",
+      "source_id": "ie-01942",
+      "sheet_names": [
+        "fig 1b",
+        "fig 1c",
+        "fig 1d",
+        "fig 1e"
+      ],
+      "workbook_sha256": "5faf8ac4819c131404962b5bd9fe8cd1bc543dd900543d78e29c2ee25ed1ffe0",
+      "cluster_id": "ie-01940"
+    },
+    "ie-03472": {
+      "category": "formula",
+      "source_id": "ie-03472",
+      "sheet_names": [
+        "age_sex_interaction"
+      ],
+      "workbook_sha256": "c40aec7c54b9e9a9bbe0313ad9bb9a51d35e90bd131878560b408ae88c4ffd5a",
+      "cluster_id": "ie-03472"
+    },
+    "ie-03473": {
+      "category": "formula",
+      "source_id": "ie-03473",
+      "sheet_names": [
+        "age_sex_interaction"
+      ],
+      "workbook_sha256": "c40aec7c54b9e9a9bbe0313ad9bb9a51d35e90bd131878560b408ae88c4ffd5a",
+      "cluster_id": "ie-03472"
+    },
+    "ie-03474": {
+      "category": "formula",
+      "source_id": "ie-03474",
+      "sheet_names": [
+        "age_sex_interaction"
+      ],
+      "workbook_sha256": "c40aec7c54b9e9a9bbe0313ad9bb9a51d35e90bd131878560b408ae88c4ffd5a",
+      "cluster_id": "ie-03472"
+    },
+    "ie-04005": {
+      "category": "formula",
+      "source_id": "ie-04005",
+      "sheet_names": [
+        "031021"
+      ],
+      "workbook_sha256": "c1cbd6504f3f29fb1bc28a3cecbf17db3c4bd871673161fd6f7dc1b908be91ca",
+      "cluster_id": "ie-04005"
+    },
+    "ie-04008": {
+      "category": "formula",
+      "source_id": "ie-04008",
+      "sheet_names": [
+        "031021"
+      ],
+      "workbook_sha256": "c1cbd6504f3f29fb1bc28a3cecbf17db3c4bd871673161fd6f7dc1b908be91ca",
+      "cluster_id": "ie-04005"
+    }
+  },
+  "group_evidence": [
+    [
+      "ie-01570",
+      "ie-01571",
+      "identical_bytes"
+    ],
+    [
+      "ie-01570",
+      "ie-01572",
+      "identical_bytes"
+    ],
+    [
+      "ie-01570",
+      "ie-01573",
+      "identical_bytes"
+    ],
+    [
+      "ie-01571",
+      "ie-01572",
+      "identical_bytes"
+    ],
+    [
+      "ie-01571",
+      "ie-01573",
+      "identical_bytes"
+    ],
+    [
+      "ie-01572",
+      "ie-01573",
+      "identical_bytes"
+    ],
+    [
+      "ie-01940",
+      "ie-01941",
+      "identical_bytes"
+    ],
+    [
+      "ie-01940",
+      "ie-01942",
+      "identical_bytes"
+    ],
+    [
+      "ie-01941",
+      "ie-01942",
+      "identical_bytes"
+    ],
+    [
+      "ie-03472",
+      "ie-03473",
+      "identical_bytes"
+    ],
+    [
+      "ie-03472",
+      "ie-03474",
+      "identical_bytes"
+    ],
+    [
+      "ie-03473",
+      "ie-03474",
+      "identical_bytes"
+    ],
+    [
+      "ie-04005",
+      "ie-04008",
+      "identical_bytes"
+    ]
+  ],
+  "smoke_task_fallback": false,
+  "ambiguous_near_duplicates": [],
+  "val_active": [
+    "ie-01940",
+    "ie-01941"
+  ],
+  "h3_panel": [
+    "ie-01570",
+    "ie-01571",
+    "ie-01572",
+    "ie-01573",
+    "ie-04005",
+    "ie-04008"
+  ],
+  "shuffle_seed": 42,
+  "target_ratios": [
+    0.35,
+    0.2,
+    0.45
+  ],
+  "evaluation_panel_note": "Deterministic subset of the original test split for the 2026-12-14 CodeBuddy context-optimization experiment."
+}

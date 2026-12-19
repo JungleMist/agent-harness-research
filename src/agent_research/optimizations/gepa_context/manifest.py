@@ -23,6 +23,12 @@ SEED_PROMPT_PATHS: dict[str, str] = {
     "standard": "configs/prompts/gepa_swe_standard.yaml",
     "strong": "configs/prompts/gepa_swe_strong.yaml",
 }
+# SpreadsheetBench v1 submits solve.py; keep the same preset strength levels with script wording.
+V1_SEED_PROMPT_PATHS: dict[str, str] = {
+    "weak": "configs/prompts/gepa_swe_v1_weak.yaml",
+    "standard": "configs/prompts/gepa_swe_v1_standard.yaml",
+    "strong": "configs/prompts/gepa_swe_v1_strong.yaml",
+}
 
 
 def seed_prompt_path(preset: str) -> Path:
@@ -33,9 +39,10 @@ def seed_prompt_path(preset: str) -> Path:
 
 def preset_for_prompt_path(path: str | Path) -> str | None:
     resolved = Path(path).expanduser().resolve()
-    for name in SEED_PROMPT_PATHS:
-        if resolved == seed_prompt_path(name):
-            return name
+    for paths in (SEED_PROMPT_PATHS, V1_SEED_PROMPT_PATHS):
+        for name, relative in paths.items():
+            if resolved == (ROOT / relative).resolve():
+                return name
     return None
 
 

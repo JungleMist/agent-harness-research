@@ -11,7 +11,12 @@ from skillopt.skill import normalize_skill_markdown, validate_skill_markdown
 from skillopt.trainer import read, save
 from skillopt.types import DEFAULT_MAX_CHARS, EvalScore, SkillCandidate, SkillSpec, TaskRollout, digest
 
-from agent_research.optimizations.rollout import reject_context_overflow, summarize_action as _action
+from agent_research.optimizations.rollout import (
+    reject_context_overflow,
+    submission_present,
+    summarize_action as _action,
+    task_reward_only,
+)
 
 from .manifest import SkillOptContextConfig
 
@@ -164,6 +169,7 @@ def summary_record(dataset: Path, output: Path, item: dict, category: str) -> Ta
     metrics = item["metrics"]
     rewards = (item["rewards"] or {}) if item["status"] == "completed" else {}
     verdict = _trace(list(trial_path.glob("jobs/*/*/verifier/result.json")))
+    reward_only = task_reward_only(dataset, task)
     delivery = "unknown"
     if item["status"] == "completed":
         if verdict.get("missing_output"):
@@ -172,6 +178,8 @@ def summary_record(dataset: Path, output: Path, item: dict, category: str) -> Ta
             delivery = "invalid"
         elif verdict.get("missing_output") is False:
             delivery = "delivered"
+        elif reward_only:
+            delivery = "delivered" if submission_present(trial_path) else "missing"
         elif item.get("model_failure") == "RepeatedFormatError":
             folders = list(trial_path.glob("jobs/*/*/artifacts/workbooks"))
             if len(folders) == 1 and not any(folders[0].rglob("*.xlsx")):
@@ -182,7 +190,9 @@ def summary_record(dataset: Path, output: Path, item: dict, category: str) -> Ta
             if metric not in rewards and metric in verdict:
                 rewards[metric] = verdict[metric]
     if delivery in {"missing", "invalid"}:
-        rewards = {"reward": 0.0, "modification_accuracy": 0.0, "regression_accuracy": 0.0}
+        rewards = {"reward": 0.0} if reward_only else {
+            "reward": 0.0, "modification_accuracy": 0.0, "regression_accuracy": 0.0
+        }
 
     score = EvalScore(
         task_id=task,
@@ -213,6 +223,7 @@ def summary_record(dataset: Path, output: Path, item: dict, category: str) -> Ta
         if context
         else None,
         compacted=bool(context.get("context_compaction")) if context else None,
+        reward_only=reward_only,
     )
 
     actions, errors = [], []

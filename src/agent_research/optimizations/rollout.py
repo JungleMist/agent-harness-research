@@ -2,6 +2,8 @@
 
 import json
 import re
+import tomllib
+from pathlib import Path
 
 
 def summarize_action(name: str, args) -> dict:
@@ -41,3 +43,24 @@ def reject_context_overflow(item, native, trial):
         raise RuntimeError(
             f"Context window exceeded on task {item['task']}, fix model/context_management budgets before rerunning"
         )
+
+
+REWARD_ONLY_TASK_PREFIXES = ("spreadsheetbench-v1/", "instructexcel-derived-formulas/")
+
+
+def task_reward_only(dataset, task: str) -> bool:
+    """Tasks whose verifier reports only a binary reward (no partial-credit metrics)."""
+    path = Path(dataset) / task / "task.toml"
+    try:
+        name = tomllib.loads(path.read_text())["task"]["name"]
+    except (OSError, KeyError, ValueError):
+        return False
+    return any(name.startswith(prefix) for prefix in REWARD_ONLY_TASK_PREFIXES)
+
+
+def submission_present(trial_path: Path) -> bool:
+    """Whether any declared submission artifact was collected for a trial."""
+    for root in trial_path.glob("jobs/*/*/artifacts/submission"):
+        if any(path.is_file() for path in root.rglob("*")):
+            return True
+    return False

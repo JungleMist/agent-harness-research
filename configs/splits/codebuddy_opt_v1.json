@@ -1,0 +1,913 @@
+{
+  "train": [
+    "v1-91-34",
+    "v1-24-23",
+    "v1-41-47",
+    "v1-59-21",
+    "v1-19-7",
+    "v1-81-41",
+    "v1-62-3",
+    "v1-13-1",
+    "v1-74-47",
+    "v1-7-5",
+    "v1-61-1",
+    "v1-79-7",
+    "v1-37-23",
+    "v1-19-16",
+    "v1-22-12",
+    "v1-23-28",
+    "v1-5-33",
+    "v1-82-38"
+  ],
+  "val": [
+    "v1-51-12",
+    "v1-84-38",
+    "v1-56-46",
+    "v1-94-28",
+    "v1-91-3",
+    "v1-94-8",
+    "v1-80-42",
+    "v1-22-47",
+    "v1-41-12",
+    "v1-23-24"
+  ],
+  "test": [
+    "v1-17-35",
+    "v1-40-43",
+    "v1-53-12",
+    "v1-61-4",
+    "v1-66-1",
+    "v1-69-17",
+    "v1-70-3",
+    "v1-98-21"
+  ],
+  "tasks": {
+    "v1-13-1": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "13-1",
+      "sheet_names": [
+        "ranges",
+        "lists"
+      ],
+      "workbook_sha256": "487c5f053a682fd0e0a972f11215d3b2f008b44fe47fcc17a7147d9f61e60bf2",
+      "cluster_id": "v1-13-1"
+    },
+    "v1-17-35": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "17-35",
+      "sheet_names": [
+        "filter 5b"
+      ],
+      "workbook_sha256": "50ba7b30308e0579e4141120349c0c97103fb6b58b315051e9bafd3764c75feb",
+      "cluster_id": "v1-17-35"
+    },
+    "v1-19-16": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "19-16",
+      "sheet_names": [
+        "sheet1",
+        "raw data"
+      ],
+      "workbook_sha256": "9c845330d24b450e034d450c7ed9bf040d102d9b1f6fbb890d75b576a5789e51",
+      "cluster_id": "v1-19-16"
+    },
+    "v1-19-7": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "19-7",
+      "sheet_names": [
+        "lastrow"
+      ],
+      "workbook_sha256": "446aa67ad872ebd5a2ea7c7bb31583afba6171817116398ed19949a6ae779d09",
+      "cluster_id": "v1-19-7"
+    },
+    "v1-21-16": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "21-16",
+      "sheet_names": [
+        "finalreport",
+        "orig data"
+      ],
+      "workbook_sha256": "1b7eb2301479b679d151eaac3c1082c1dbdbfcc71e26890b3f96a6ded29a0d2a",
+      "cluster_id": "v1-21-16"
+    },
+    "v1-22-12": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "22-12",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "a18caffa037fc76406af0d79c471923b36954ffc6290ed7827dbe7f724e2805e",
+      "cluster_id": "v1-22-12"
+    },
+    "v1-22-47": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "22-47",
+      "sheet_names": [
+        "sheet1",
+        "ورقة1"
+      ],
+      "workbook_sha256": "d06080c377499133d6ccb6a0efc9a88f78cfa98b3ea76b53c2443acbf21afa6e",
+      "cluster_id": "v1-22-47"
+    },
+    "v1-23-24": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "23-24",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "9edd14173d1e42f481a909f07e9ad9e56c2c38c0782f20a25cf6280020ce9cd5",
+      "cluster_id": "v1-23-24"
+    },
+    "v1-23-28": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "23-28",
+      "sheet_names": [
+        "buying",
+        "sales",
+        "sh2",
+        "case1",
+        "case2"
+      ],
+      "workbook_sha256": "2e347ba3f0e66ba77b7c88b3db84ccad9d54681028ba34d8443e76f793dfa393",
+      "cluster_id": "v1-23-28"
+    },
+    "v1-24-23": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "24-23",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "ad398fa79f63391cbfeb808d96e9af8b0c8d6e98de29c096c9d6f4a53f204a1a",
+      "cluster_id": "v1-24-23"
+    },
+    "v1-28-7": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "28-7",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "545aa6223d29b9e302f27234abbd7268bb8e537f7f908b592369a9b73ac0cd06",
+      "cluster_id": "v1-28-7"
+    },
+    "v1-30-27": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "30-27",
+      "sheet_names": [
+        "courtesy vehiicles"
+      ],
+      "workbook_sha256": "11ec93eeb2685826c915ab744b0269bd1de934c373d99cb25da372fe745208da",
+      "cluster_id": "v1-30-27"
+    },
+    "v1-34-5": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "34-5",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "d177ee24026ee28daee4ebe5e8b0ff9a3003a209d23c739ca04af557c0ec37c6",
+      "cluster_id": "v1-34-5"
+    },
+    "v1-37-23": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "37-23",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "f0a37d44e9d4016ca9875feb838ecce14dc93fc8ee5228c4a7c36ff7f9b976ff",
+      "cluster_id": "v1-37-23"
+    },
+    "v1-40-43": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "40-43",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "cdb8b58e50fe84dc24e1a7a7ac0ed2dff29eb8e35235fdd2aaeaf60cf16c2ee8",
+      "cluster_id": "v1-40-43"
+    },
+    "v1-41-12": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "41-12",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "7b3b86b4b8c617586e4590a92f15d9013b4219872d89d2944c38580fa3160dde",
+      "cluster_id": "v1-41-12"
+    },
+    "v1-41-47": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "41-47",
+      "sheet_names": [
+        "cmsn",
+        "cstr",
+        "expro",
+        "out cas"
+      ],
+      "workbook_sha256": "f9100ba76d534ae97782a0162b6855970fbb17482ea504353807b156ca48d198",
+      "cluster_id": "v1-41-47"
+    },
+    "v1-5-33": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "5-33",
+      "sheet_names": [
+        "count ad"
+      ],
+      "workbook_sha256": "bddf3f74dc67a5920b3fd41123598f532b9f8bd141068d4bc7c9ae2cb57647db",
+      "cluster_id": "v1-5-33"
+    },
+    "v1-51-12": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "51-12",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "f9985c2092b120b3bdf84a98a2e448e0e5f918d6070225104ad120871b708758",
+      "cluster_id": "v1-51-12"
+    },
+    "v1-53-12": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "53-12",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "407ce05c59e5ced3e3c6a6ba12f96774b44ca68da5d9ad1bf9a97fd2a1cd7c18",
+      "cluster_id": "v1-53-12"
+    },
+    "v1-56-46": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "56-46",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "702fa70b2951d697fb5db44c6a0363ff1c1b0af0e5c237502edeeb1eb9a061a7",
+      "cluster_id": "v1-56-46"
+    },
+    "v1-59-21": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "59-21",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "4613f7fbe38c9360f7ee5fc1df84dca58cd90ba7ea7d71fc0c0b15bde79f0d9a",
+      "cluster_id": "v1-59-21"
+    },
+    "v1-61-1": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "61-1",
+      "sheet_names": [
+        "beforevba"
+      ],
+      "workbook_sha256": "58c3446b65cbbd5f98b537e3e8f14df3c18962bd2ef8590685e24a8ca90aab2e",
+      "cluster_id": "v1-61-1"
+    },
+    "v1-61-4": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "61-4",
+      "sheet_names": [
+        "input",
+        "output"
+      ],
+      "workbook_sha256": "281a0c218710133ad16340aa8bda4e81cf1f37663c180c66b6aafc74a97e9d55",
+      "cluster_id": "v1-61-4"
+    },
+    "v1-62-3": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "62-3",
+      "sheet_names": [
+        "data"
+      ],
+      "workbook_sha256": "a2fc517989db7fa77e2faa0ed133837f3f93ebbbb93c156bf0977b3dd91ebc1a",
+      "cluster_id": "v1-62-3"
+    },
+    "v1-62-48": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "62-48",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "70e9ae3e50b060892fadcd01ea48d10a349cdf83fb841bfef466bbc4a823c87a",
+      "cluster_id": "v1-62-48"
+    },
+    "v1-66-1": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "66-1",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "a62489532f61cb7abed7855ff195018261bc8cdac06284de6294bb2929c03a58",
+      "cluster_id": "v1-66-1"
+    },
+    "v1-66-24": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "66-24",
+      "sheet_names": [
+        "imported data",
+        "items older than 30 days"
+      ],
+      "workbook_sha256": "39ebccfbd4d7d667d7a049842874cab3c10ec5f4416d5c81225e5f88ae1cef29",
+      "cluster_id": "v1-66-24"
+    },
+    "v1-68-47": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "68-47",
+      "sheet_names": [
+        "2023"
+      ],
+      "workbook_sha256": "3f7694b32e64d5afc1b02fa687f80bdd6cb914dac8d9129ecf14034f964af19c",
+      "cluster_id": "v1-68-47"
+    },
+    "v1-69-17": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "69-17",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "2d9a3eee91fb881f4c508c24f3e65109ad9da2a540be64f565bb89153fa5df35",
+      "cluster_id": "v1-69-17"
+    },
+    "v1-7-5": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "7-5",
+      "sheet_names": [
+        "sheet1",
+        "data"
+      ],
+      "workbook_sha256": "440ba3af0eecdc8728da6239722b422ddf2b545f9adfff3e3a4963c3289eb4b2",
+      "cluster_id": "v1-7-5"
+    },
+    "v1-70-3": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "70-3",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "65b8f280c956dea24bedbf374bccb47add94870e57e3c0066106d0148d5e9cb8",
+      "cluster_id": "v1-70-3"
+    },
+    "v1-71-30": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "71-30",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "ec47931b72361c1064c18a79c3519122de77be1e6a8e9b0d4a4fc566c7cf9405",
+      "cluster_id": "v1-71-30"
+    },
+    "v1-74-47": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "74-47",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "b09c7acb25adab38b3bfbb0acd2652f27233bae262da10d844954b8538d82da6",
+      "cluster_id": "v1-74-47"
+    },
+    "v1-76-42": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "76-42",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "064ba52ecb546ae55e9bc792604c4a1ed21b515615e59b37e6c1d303f70fb834",
+      "cluster_id": "v1-76-42"
+    },
+    "v1-76-43": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "76-43",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "84b3fbe15c64e0358a61e910b225c71a4c5cfefce7a3bd5c6ea98f6dd53d5147",
+      "cluster_id": "v1-76-43"
+    },
+    "v1-79-7": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "79-7",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "b7d6955611092e4776d752d2c9799e15339d2679ba5e5c11a27d9ff2396f69d6",
+      "cluster_id": "v1-79-7"
+    },
+    "v1-80-42": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "80-42",
+      "sheet_names": [
+        "consolidate_all",
+        "jack",
+        "henry",
+        "richard"
+      ],
+      "workbook_sha256": "5af95aad9f50d10f86de76a30ca87aae9283e77a9163eeff9f0534fb521660e1",
+      "cluster_id": "v1-80-42"
+    },
+    "v1-81-41": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "81-41",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "b0e79ccd945958fc861682b6b8d605ead1061443a27443c0ea6a68d6133f7cc4",
+      "cluster_id": "v1-81-41"
+    },
+    "v1-82-30": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "82-30",
+      "sheet_names": [
+        "raw data",
+        "numbers",
+        "manual result"
+      ],
+      "workbook_sha256": "5ae30abd9f81cfba6e371a673a9be665332ac1731d4bfb78528fcaecb655767b",
+      "cluster_id": "v1-82-30"
+    },
+    "v1-82-38": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "82-38",
+      "sheet_names": [
+        "sh1",
+        "data",
+        "fake"
+      ],
+      "workbook_sha256": "f6781585d4e4b065a1423cb41995ceb6de689584c3b88cbddb3544eec836a5cb",
+      "cluster_id": "v1-82-38"
+    },
+    "v1-84-38": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "84-38",
+      "sheet_names": [
+        "compare"
+      ],
+      "workbook_sha256": "ee3b46b12951bd3a93fc5c994e52fefcaebade85e3427492c650d637c086b196",
+      "cluster_id": "v1-84-38"
+    },
+    "v1-84-40": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "84-40",
+      "sheet_names": [
+        "ca",
+        "mn",
+        "sdfrt",
+        "list"
+      ],
+      "workbook_sha256": "99b96e68a07e0a64f1f988ee295c1f736ed72d20f9030c65c279bf4835dd769f",
+      "cluster_id": "v1-84-40"
+    },
+    "v1-85-38": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "85-38",
+      "sheet_names": [
+        "swiftmd"
+      ],
+      "workbook_sha256": "9dc3d59da6e2f0187112af9df19d9ad9042c62b59cf9f510b4cca055779372bb",
+      "cluster_id": "v1-85-38"
+    },
+    "v1-91-3": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "91-3",
+      "sheet_names": [
+        "ali",
+        "ahmed",
+        "omraan",
+        "final"
+      ],
+      "workbook_sha256": "6afa9734332189e98fcf623fb371cbcf0a51402520d7c79c3b954bf691b3eb3e",
+      "cluster_id": "v1-91-3"
+    },
+    "v1-91-34": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "91-34",
+      "sheet_names": [
+        "swiftmd"
+      ],
+      "workbook_sha256": "352a20b8cc52e56280e52b11f84161f62f6e9e5600a142faed5fe627d5561374",
+      "cluster_id": "v1-91-34"
+    },
+    "v1-94-28": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "94-28",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "498fca77fc21e3234506501c1fdcede743c66b7b855163a43e6c4753d5faa7cf",
+      "cluster_id": "v1-94-28"
+    },
+    "v1-94-8": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "94-8",
+      "sheet_names": [
+        "beforevba"
+      ],
+      "workbook_sha256": "bf78775e3399aacd2ee23c93ce6617e0abae6e49e5976c5adb9ca645e7c3b178",
+      "cluster_id": "v1-94-8"
+    },
+    "v1-97-36": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "97-36",
+      "sheet_names": [
+        "sheet1"
+      ],
+      "workbook_sha256": "93c9a2355686f069dd829372916e77bd2b7709ca7b09de59a3acf7b09dcfb247",
+      "cluster_id": "v1-97-36"
+    },
+    "v1-98-21": {
+      "category": "Sheet-Level Manipulation",
+      "source_id": "98-21",
+      "sheet_names": [
+        "invoice"
+      ],
+      "workbook_sha256": "52821732e073a148f3efa098b89889ffc67f95a9e958baf5ea2772071df363b9",
+      "cluster_id": "v1-98-21"
+    }
+  },
+  "group_evidence": [],
+  "smoke_task_fallback": false,
+  "ambiguous_near_duplicates": [
+    [
+      "v1-19-16",
+      "v1-22-12",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-23-24",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-24-23",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-28-7",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-34-5",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-37-23",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-40-43",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-41-12",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-51-12",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-53-12",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-56-46",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-59-21",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-62-48",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-66-1",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-69-17",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-70-3",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-71-30",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-74-47",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-76-42",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-76-43",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-79-7",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-81-41",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-94-28",
+      0.5
+    ],
+    [
+      "v1-19-16",
+      "v1-97-36",
+      0.5
+    ],
+    [
+      "v1-22-12",
+      "v1-22-47",
+      0.5
+    ],
+    [
+      "v1-22-12",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-23-24",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-24-23",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-28-7",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-34-5",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-37-23",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-40-43",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-41-12",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-51-12",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-53-12",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-56-46",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-59-21",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-62-48",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-66-1",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-69-17",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-70-3",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-71-30",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-74-47",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-76-42",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-76-43",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-79-7",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-81-41",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-94-28",
+      0.5
+    ],
+    [
+      "v1-22-47",
+      "v1-97-36",
+      0.5
+    ],
+    [
+      "v1-23-24",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-24-23",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-28-7",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-34-5",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-37-23",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-40-43",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-41-12",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-51-12",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-53-12",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-56-46",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-59-21",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-62-3",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-62-48",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-66-1",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-69-17",
+      "v1-7-5",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-70-3",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-71-30",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-74-47",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-76-42",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-76-43",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-79-7",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-81-41",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-94-28",
+      0.5
+    ],
+    [
+      "v1-7-5",
+      "v1-97-36",
+      0.5
+    ]
+  ],
+  "val_active": [
+    "v1-51-12",
+    "v1-84-38"
+  ],
+  "h3_panel": [
+    "v1-17-35",
+    "v1-40-43",
+    "v1-53-12",
+    "v1-61-4",
+    "v1-66-1",
+    "v1-69-17",
+    "v1-70-3",
+    "v1-98-21"
+  ],
+  "shuffle_seed": 42,
+  "target_ratios": [
+    0.35,
+    0.2,
+    0.45
+  ],
+  "evaluation_panel_note": "Deterministic subset of the original test split for the 2026-12-14 CodeBuddy context-optimization experiment."
+}
