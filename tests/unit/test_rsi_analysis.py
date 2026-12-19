@@ -109,6 +109,23 @@ def test_verifier_details_reads_the_single_result_file(tmp_path):
     assert module.verifier_details(task) == {}  # ambiguous trials do not guess
 
 
+def test_task_row_reads_any_harness_native_trajectory(tmp_path):
+    module = analysis()
+    folder = tmp_path / "control"
+    agent = folder / "tasks/t/jobs/job/t__x/agent"
+    agent.mkdir(parents=True)
+    native = {"messages": [], "info": {"exit_status": "Submitted", "submission": ""}}
+    (agent / "codebuddy.trajectory.json").write_text(__import__("json").dumps(native))
+    atif = {"steps": [{"step_id": 1, "source": "agent",
+                       "tool_calls": [{"tool_call_id": "c1", "function_name": "view_xlsx",
+                                       "arguments": {"file_path": "/mnt/x.xlsx"}}]}]}
+    (agent / "trajectory.json").write_text(__import__("json").dumps(atif))
+    item = module.task_row(folder, row("t", reward=0.0))
+    assert item["exit_status"] == "Submitted" and item["submitted"] is True
+    assert item["commands"] == ['{"file_path": "/mnt/x.xlsx"}']
+    assert item["tool_errors"] == {}
+
+
 def test_failure_modes_bucket_completed_failures():
     module = analysis()
     rows = [row("passed-1-1", reward=1.0),
